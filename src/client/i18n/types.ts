@@ -64,6 +64,12 @@ export interface UiStrings {
   sellFractionNote: string;
   replayVoiceBtn: string;
   stopVoiceBtn: string;
+  voicePlayingMsg: string;
+  voiceStoppedMsg: string;
+  voicePlaybackUnsupportedMsg: string;
+  voiceNoHindiVoiceMsg: string;
+  voiceAutoplayBlockedMsg: string;
+  voicePlaybackFailedMsg: string;
   expectedGainTitle: string;
   expectedRangeTitle: string;
   perQuintalUnit: string;

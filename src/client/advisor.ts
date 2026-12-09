@@ -15,7 +15,10 @@ import {
   speakText,
   startSpeechRecognition,
   stopSpeaking,
+  waitForVoices,
+  warmupVoices,
   type SpeechErrorReason,
+  type SpeechPlaybackStatus,
   type VoiceRecognitionSession,
 } from './voice.js';
 
@@ -175,6 +178,33 @@ function setLoading(loading: boolean, message = ''): void {
   box.textContent = message;
 }
 
+function updateVoicePlaybackStatus(state: AdvisorState, status: SpeechPlaybackStatus): void {
+  const node = document.getElementById('voice-playback-status');
+  if (!node) {
+    return;
+  }
+  const s = getStrings(state.lang);
+  if (status === 'speaking') {
+    node.textContent = s.voicePlayingMsg;
+  } else if (status === 'stopped') {
+    node.textContent = s.voiceStoppedMsg;
+  } else if (status === 'unsupported') {
+    node.textContent = s.voicePlaybackUnsupportedMsg;
+  } else if (status === 'no-hindi-voice') {
+    node.textContent = s.voiceNoHindiVoiceMsg;
+  } else if (status === 'autoplay-blocked') {
+    node.textContent = s.voiceAutoplayBlockedMsg;
+  } else {
+    node.textContent = s.voicePlaybackFailedMsg;
+  }
+}
+
+function playAdviceVoice(state: AdvisorState, script: string): void {
+  speakText(script, state.lang, {
+    onStatus: (status) => updateVoicePlaybackStatus(state, status),
+  });
+}
+
 function renderResultForState(state: AdvisorState): void {
   const resultBox = byId<HTMLElement>('advice-result');
   if (!state.lastAdvice) {
@@ -187,8 +217,11 @@ function renderResultForState(state: AdvisorState): void {
     data: adviceData,
     strings: getStrings(state.lang),
     lang: state.lang,
-    onReplay: () => speakText(adviceData.advice.voice_script, state.lang),
-    onStop: () => stopSpeaking(),
+    onReplay: () => playAdviceVoice(state, adviceData.advice.voice_script),
+    onStop: () => {
+      stopSpeaking();
+      updateVoicePlaybackStatus(state, 'stopped');
+    },
   });
 }
 
@@ -214,9 +247,10 @@ async function fetchAndRenderAdvice(
   setLoading(true, s.loadingAdvice);
   try {
     const response = await postAdvice(payload, fetchFn);
+    await waitForVoices(350);
     state.lastAdvice = response;
     renderResultForState(state);
-    speakText(response.advice.voice_script, state.lang);
+    playAdviceVoice(state, response.advice.voice_script);
   } catch (err) {
     showGlobalError(formatApiError(err, state));
   } finally {
@@ -477,6 +511,7 @@ export async function initAdvisorPage(fetchFn: typeof fetch = fetch): Promise<vo
   };
 
   applyStaticLabels(state);
+  warmupVoices();
   showFormSection(state, state.formExpanded);
   if (!isSpeechRecognitionSupported()) {
     setText('mic-status', getStrings(state.lang).voiceUnsupportedMsg);

@@ -3,6 +3,7 @@ import { ruleBasedAdvice } from '../analytics/rules.js';
 import type { AdviceOutput, AdviceRequestInputs, AnalyticsSignals } from '../analytics/types.js';
 import type { Env } from '../server/env.js';
 import type { Logger } from '../server/logger.js';
+import { parseIntentDeterministically } from './intentFallback.js';
 import {
   ADVICE_SYSTEM_INSTRUCTION,
   INTENT_SYSTEM_INSTRUCTION,
@@ -46,7 +47,7 @@ export interface AiClient {
     inputs: AdviceRequestInputs,
     lang: 'hi' | 'en',
   ): Promise<GeneratedAdvice>;
-  extractIntent(transcript: string): Promise<ExtractedIntent>;
+  extractIntent(transcript: string, preferredLanguage?: 'hi' | 'en'): Promise<ExtractedIntent>;
 }
 
 /**
@@ -115,23 +116,9 @@ function createSdkRunner(sdkClient: GoogleGenAI): GenAiModelRunner {
   };
 }
 
-function detectTranscriptLanguage(transcript: string): 'hi' | 'en' {
-  return /[\u0900-\u097F]/.test(transcript) ? 'hi' : 'en';
-}
-
-function buildIntentFallback(transcript: string): ExtractedIntent {
-  const language = detectTranscriptLanguage(transcript);
+function buildIntentFallback(transcript: string, preferredLanguage?: 'hi' | 'en'): ExtractedIntent {
   return {
-    understood: false,
-    crop: null,
-    mandi: null,
-    quantity_quintals: null,
-    storage: null,
-    language,
-    clarification_question:
-      language === 'hi'
-        ? 'माफ़ करें, आपकी बात स्पष्ट नहीं हो सकी। कृपया नीचे दिए गए फॉर्म का उपयोग करें।'
-        : 'Sorry, I could not understand clearly. Please use the simple form below.',
+    ...parseIntentDeterministically(transcript, preferredLanguage),
     source: 'rules-fallback',
   };
 }
@@ -215,6 +202,10 @@ export function createAiClient(options: AiClientOptions): AiClient {
     async generateAdvice(signals, inputs, lang): Promise<GeneratedAdvice> {
       const alignedInputs: AdviceRequestInputs = { ...inputs, language: lang };
       if (!runner) {
+        options.logger?.info('ai_fallback_no_credentials', {
+          operation: 'generateAdvice',
+          provider: options.env.AI_PROVIDER,
+        });
         return { ...ruleBasedAdvice(signals, alignedInputs), source: 'rules-fallback' };
       }
       const aiResult = await attemptStructuredCall<AdviceOutput>({
@@ -242,9 +233,16 @@ export function createAiClient(options: AiClientOptions): AiClient {
         : { ...ruleBasedAdvice(signals, alignedInputs), source: 'rules-fallback' };
     },
 
-    async extractIntent(transcript): Promise<ExtractedIntent> {
-      if (!runner || transcript.trim().length === 0) {
-        return buildIntentFallback(transcript);
+    async extractIntent(transcript, preferredLanguage): Promise<ExtractedIntent> {
+      if (transcript.trim().length === 0) {
+        return buildIntentFallback(transcript, preferredLanguage);
+      }
+      if (!runner) {
+        options.logger?.info('ai_fallback_no_credentials', {
+          operation: 'extractIntent',
+          provider: options.env.AI_PROVIDER,
+        });
+        return buildIntentFallback(transcript, preferredLanguage);
       }
       const aiResult = await attemptStructuredCall<VoiceIntentOutput>({
         runner,
@@ -261,7 +259,9 @@ export function createAiClient(options: AiClientOptions): AiClient {
           return normalizeIntentConsistency(voiceIntentZodSchema.parse(parsed));
         },
       });
-      return aiResult ? { ...aiResult, source: 'gemini' } : buildIntentFallback(transcript);
+      return aiResult
+        ? { ...aiResult, source: 'gemini' }
+        : buildIntentFallback(transcript, preferredLanguage);
     },
   };
 }

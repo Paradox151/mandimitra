@@ -14,8 +14,9 @@ async function startServer(): Promise<void> {
     });
     const app = createApp({ env, logger, priceRepo });
 
-    app.listen(env.PORT, () => {
+    app.listen(env.PORT, '0.0.0.0', () => {
       logger.info('server_started', {
+        host: '0.0.0.0',
         port: env.PORT,
         environment: env.NODE_ENV,
         aiProvider: env.AI_PROVIDER,

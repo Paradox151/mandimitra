@@ -63,6 +63,13 @@ export const EN_STRINGS: UiStrings = {
   sellFractionNote: 'Recommended fraction to sell now:',
   replayVoiceBtn: 'Replay voice',
   stopVoiceBtn: 'Stop voice',
+  voicePlayingMsg: 'Speaking advice summary…',
+  voiceStoppedMsg: 'Voice playback stopped.',
+  voicePlaybackUnsupportedMsg: 'Voice playback is not supported in this browser.',
+  voiceNoHindiVoiceMsg:
+    'No Hindi (hi-IN) voice is available in this browser. Read the advice above or switch to English.',
+  voiceAutoplayBlockedMsg: 'Tap "Replay voice" to hear the spoken summary.',
+  voicePlaybackFailedMsg: 'Could not play voice audio. Please read the advice above or tap Replay.',
   expectedGainTitle: 'Estimated net gain from holding',
   expectedRangeTitle: 'Expected price range',
   perQuintalUnit: 'per quintal',

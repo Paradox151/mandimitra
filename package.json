@@ -4,6 +4,7 @@
   "description": "MandiMitra (मंडी मित्र) - Forward-looking Sell vs. Hold decision engine for Indian smallholder farmers",
   "type": "module",
   "private": true,
+  "main": "dist/index.js",
   "engines": {
     "node": ">=22.22.2"
   },

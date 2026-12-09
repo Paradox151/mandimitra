@@ -22,19 +22,7 @@ export function createIntentRouter(aiClient: AiClient): Router {
     '/',
     asyncHandler(async (req, res) => {
       const parsed = parseBody(intentRequestSchema, req.body);
-      const extracted = await aiClient.extractIntent(parsed.transcript);
-      if (parsed.language && extracted.source === 'rules-fallback') {
-        const question =
-          parsed.language === 'hi'
-            ? 'माफ़ करें, आपकी बात स्पष्ट नहीं हो सकी। कृपया नीचे दिए गए फॉर्म का उपयोग करें।'
-            : 'Sorry, I could not understand clearly. Please use the simple form below.';
-        res.status(200).json({
-          ...extracted,
-          language: parsed.language,
-          clarification_question: question,
-        });
-        return;
-      }
+      const extracted = await aiClient.extractIntent(parsed.transcript, parsed.language);
       res.status(200).json(extracted);
     }),
   );

@@ -61,6 +61,13 @@ export const HI_STRINGS: UiStrings = {
   sellFractionNote: 'अभी बेचने योग्य हिस्सा:',
   replayVoiceBtn: 'आवाज़ फिर सुनें',
   stopVoiceBtn: 'आवाज़ रोकें',
+  voicePlayingMsg: 'सलाह बोलकर सुनाई जा रही है…',
+  voiceStoppedMsg: 'आवाज़ रोकी गई।',
+  voicePlaybackUnsupportedMsg: 'इस ब्राउज़र में आवाज़ सुनाने की सुविधा उपलब्ध नहीं है।',
+  voiceNoHindiVoiceMsg:
+    'इस ब्राउज़र में हिन्दी आवाज़ (hi-IN) उपलब्ध नहीं है। कृपया ऊपर सलाह पढ़ें या अंग्रेज़ी में सुनें।',
+  voiceAutoplayBlockedMsg: 'आवाज़ सुनने के लिए "आवाज़ फिर सुनें" बटन दबाएं।',
+  voicePlaybackFailedMsg: 'आवाज़ नहीं चल सकी। कृपया ऊपर दी गई सलाह पढ़ें या फिर दबाएं।',
   expectedGainTitle: 'रुकने पर संभावित शुद्ध लाभ',
   expectedRangeTitle: 'अनुमानित भाव सीमा',
   perQuintalUnit: 'प्रति क्विंटल',

@@ -92,7 +92,10 @@ function buildVerdictBanner(
   stopBtn.addEventListener('click', onStop);
 
   controls.append(replayBtn, stopBtn);
-  banner.appendChild(controls);
+  const voiceStatus = el('p', 'voice-status');
+  voiceStatus.id = 'voice-playback-status';
+  voiceStatus.setAttribute('aria-live', 'polite');
+  banner.append(controls, voiceStatus);
   return banner;
 }
 

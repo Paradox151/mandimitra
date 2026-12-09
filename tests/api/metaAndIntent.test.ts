@@ -124,6 +124,43 @@ describe('GET /api/meta and POST /api/intent', () => {
     expect(res.body.language).toBe('en');
   });
 
+  it('parses full English farming query via deterministic fallback when Gemini is unconfigured', async () => {
+    const app = buildIntentTestApp();
+    const onionRes = await request(app).post('/api/intent').send({
+      transcript: 'I have 20 quintals of onion in Durg, should I sell today or hold?',
+      language: 'en',
+    });
+
+    expect(onionRes.status).toBe(200);
+    expect(onionRes.body).toEqual({
+      understood: true,
+      crop: 'onion',
+      mandi: 'durg',
+      quantity_quintals: 20,
+      storage: null,
+      language: 'en',
+      clarification_question: null,
+      source: 'rules-fallback',
+    });
+
+    const soybeanRes = await request(app).post('/api/intent').send({
+      transcript: '15 quintals soybean in Raipur, I can store for one week.',
+      language: 'en',
+    });
+
+    expect(soybeanRes.status).toBe(200);
+    expect(soybeanRes.body).toEqual({
+      understood: true,
+      crop: 'soybean',
+      mandi: 'raipur',
+      quantity_quintals: 15,
+      storage: 'UP_TO_1_WEEK',
+      language: 'en',
+      clarification_question: null,
+      source: 'rules-fallback',
+    });
+  });
+
   it('enforces strict 10/min rate limit and 10kb body limit on /api/intent', async () => {
     const app = buildIntentTestApp({ aiRateLimitMax: 2 });
 

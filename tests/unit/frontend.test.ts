@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initAboutPage } from '../../src/client/about.js';
 import { initAdvisorPage } from '../../src/client/advisor.js';
 import type { AdviceResponse, MetaResponse } from '../../src/client/types.js';
+import { resetVoiceStateForTest, waitForVoices } from '../../src/client/voice.js';
 
 const SAMPLE_META: MetaResponse = {
   crops: [
@@ -189,14 +190,26 @@ function setupDom(htmlFile: 'index.html' | 'about.html'): {
     configurable: true,
   });
   Object.defineProperty(dom.window, 'speechSynthesis', {
-    value: { speak: speakSpy, cancel: cancelSpy },
+    value: {
+      speaking: false,
+      pending: false,
+      paused: false,
+      getVoices: () => [{ lang: 'hi-IN', name: 'Mock Hindi', localService: true }],
+      speak: speakSpy,
+      cancel: cancelSpy,
+      resume: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    },
     configurable: true,
   });
+  resetVoiceStateForTest();
   return { dom, speakSpy, cancelSpy };
 }
 
 describe('Phase 5 Frontend Core (Advisor, About, Voice, Chart, i18n)', () => {
   afterEach(() => {
+    resetVoiceStateForTest();
     vi.restoreAllMocks();
   });
 
@@ -467,5 +480,193 @@ describe('Phase 5 Frontend Core (Advisor, About, Voice, Chart, i18n)', () => {
     expect(aboutDoc.documentElement.lang).toBe('en');
     expect(aboutDoc.getElementById('about-title')?.textContent).toBe('How MandiMitra Works');
     expect(aboutDoc.getElementById('about-hybrid-body')?.textContent).toContain('Gemini');
+  });
+
+  it('proceeds from English transcript directly to advice and handles speech playback lifecycle', async () => {
+    const { dom, speakSpy, cancelSpy } = setupDom('index.html');
+    const spokenUtterances: Array<{
+      text: string;
+      lang: string;
+      voice: { lang: string; name: string } | null;
+      onstart: (() => void) | null;
+      onend: (() => void) | null;
+      onerror: ((e: { error: string }) => void) | null;
+    }> = [];
+    let isSpeaking = false;
+
+    speakSpy.mockImplementation((utterance: (typeof spokenUtterances)[number]) => {
+      spokenUtterances.push(utterance);
+      isSpeaking = true;
+      utterance.onstart?.();
+    });
+    cancelSpy.mockImplementation(() => {
+      isSpeaking = false;
+    });
+    Object.defineProperty(dom.window, 'speechSynthesis', {
+      value: {
+        get speaking() {
+          return isSpeaking;
+        },
+        pending: false,
+        paused: false,
+        getVoices: () => [
+          { lang: 'en-IN', name: 'English India' },
+          { lang: 'hi-IN', name: 'Hindi India' },
+        ],
+        speak: speakSpy,
+        cancel: cancelSpy,
+        resume: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/meta')) {
+        return new Response(JSON.stringify(SAMPLE_META), { status: 200 });
+      }
+      if (url.includes('/api/intent')) {
+        return new Response(
+          JSON.stringify({
+            understood: true,
+            crop: 'onion',
+            mandi: 'durg',
+            quantity_quintals: 20,
+            storage: null,
+            language: 'en',
+            clarification_question: null,
+            source: 'rules-fallback',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify(makeAdvicePayload()), { status: 200 });
+    });
+
+    await initAdvisorPage(fetchMock as unknown as typeof fetch);
+    const doc = dom.window.document;
+    doc.getElementById('lang-toggle')?.click();
+    (doc.getElementById('transcript-input') as HTMLTextAreaElement).value =
+      'I have 20 quintals of onion in Durg, should I sell today or hold?';
+    doc.getElementById('submit-transcript-btn')?.click();
+
+    await vi.waitFor(() => {
+      expect(doc.querySelector('.result-card')).not.toBeNull();
+    });
+    expect(spokenUtterances[0]?.lang).toBe('en-IN');
+    expect(spokenUtterances[0]?.voice?.lang).toBe('en-IN');
+    expect(doc.getElementById('voice-playback-status')?.textContent).toContain('Speaking');
+
+    // Stop cancels active speech and updates status
+    doc.getElementById('stop-voice-btn')?.click();
+    expect(cancelSpy).toHaveBeenCalled();
+    expect(doc.getElementById('voice-playback-status')?.textContent).toContain('stopped');
+
+    // Replay invokes speech synthesis with voice_script; error callback updates status cleanly
+    doc.getElementById('replay-voice-btn')?.click();
+    const replayed = spokenUtterances[spokenUtterances.length - 1];
+    expect(replayed?.text).toBe(makeAdvicePayload().advice.voice_script);
+    replayed?.onerror?.({ error: 'synthesis-failed' });
+    expect(doc.getElementById('voice-playback-status')?.textContent).toContain('Could not play');
+
+    // If utterance ends without ever starting (no audio/voice output), report honest failure
+    speakSpy.mockImplementationOnce((utterance: (typeof spokenUtterances)[number]) => {
+      spokenUtterances.push(utterance);
+      utterance.onend?.();
+    });
+    doc.getElementById('replay-voice-btn')?.click();
+    expect(doc.getElementById('voice-playback-status')?.textContent).toContain('Could not play');
+
+    // Unsupported speechSynthesis shows feedback instead of claiming playback started
+    Object.defineProperty(dom.window, 'speechSynthesis', {
+      value: undefined,
+      configurable: true,
+    });
+    doc.getElementById('replay-voice-btn')?.click();
+    expect(doc.getElementById('voice-playback-status')?.textContent).toContain('not supported');
+  });
+
+  it('selects Hindi voice after voiceschanged and distinguishes missing Hindi voice fallback', async () => {
+    const { dom, speakSpy, cancelSpy } = setupDom('index.html');
+    let currentVoices: Array<{ lang: string; name: string; localService: boolean }> = [];
+    const listeners = new Map<string, Set<() => void>>();
+    const spoken: Array<{ lang: string; voice: { lang: string; name: string } | null }> = [];
+
+    speakSpy.mockImplementation(
+      (u: { lang: string; voice: { lang: string; name: string } | null; onstart?: () => void }) => {
+        spoken.push(u);
+        u.onstart?.();
+      },
+    );
+
+    Object.defineProperty(dom.window, 'speechSynthesis', {
+      value: {
+        speaking: false,
+        pending: false,
+        paused: false,
+        getVoices: () => currentVoices,
+        speak: speakSpy,
+        cancel: cancelSpy,
+        resume: vi.fn(),
+        addEventListener: (ev: string, fn: () => void) => {
+          const set = listeners.get(ev) ?? new Set<() => void>();
+          set.add(fn);
+          listeners.set(ev, set);
+        },
+        removeEventListener: (ev: string, fn: () => void) => {
+          listeners.get(ev)?.delete(fn);
+        },
+      },
+      configurable: true,
+    });
+
+    // Simulate delayed voiceschanged loading Google Hindi voice
+    const waitPromise = waitForVoices(200);
+    currentVoices = [
+      { lang: 'en-US', name: 'Microsoft David', localService: true },
+      { lang: 'hi-IN', name: 'Google हिन्दी', localService: false },
+    ];
+    for (const fn of listeners.get('voiceschanged') ?? []) {
+      fn();
+    }
+    const loaded = await waitPromise;
+    expect(loaded).toHaveLength(2);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/meta')) {
+        return new Response(JSON.stringify(SAMPLE_META), { status: 200 });
+      }
+      return new Response(JSON.stringify(makeAdvicePayload()), { status: 200 });
+    });
+
+    await initAdvisorPage(fetchMock as unknown as typeof fetch);
+    const doc = dom.window.document;
+    (doc.getElementById('crop-select') as HTMLSelectElement).value = 'onion';
+    (doc.getElementById('mandi-select') as HTMLSelectElement).value = 'durg';
+    doc
+      .getElementById('advice-form')
+      ?.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+
+    await vi.waitFor(() => {
+      expect(doc.querySelector('.result-card')).not.toBeNull();
+    });
+    expect(spoken[0]?.lang).toBe('hi-IN');
+    expect(spoken[0]?.voice?.name).toBe('Google हिन्दी');
+    expect(doc.getElementById('voice-playback-status')?.textContent).toContain(
+      'बोलकर सुनाई जा रही है',
+    );
+
+    // Now simulate browser with ONLY English voice (no Hindi voice)
+    currentVoices = [{ lang: 'en-US', name: 'Microsoft David', localService: true }];
+    for (const fn of listeners.get('voiceschanged') ?? []) {
+      fn();
+    }
+    doc.getElementById('replay-voice-btn')?.click();
+    const fallbackUtterance = spoken[spoken.length - 1];
+    expect(fallbackUtterance?.lang).toBe('hi-IN');
+    expect(fallbackUtterance?.voice ?? null).toBeNull();
+    expect(doc.getElementById('voice-playback-status')?.textContent).toContain('हिन्दी आवाज़');
   });
 });
