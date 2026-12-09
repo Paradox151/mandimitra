@@ -77,7 +77,7 @@ flowchart TD
 
 ## 6. Technology Stack
 
-- **Runtime & Language:** Node.js 20, TypeScript 5 (strict mode)
+- **Runtime & Language:** Node.js 22+, TypeScript 5 (strict mode)
 - **Backend:** Express 4, Helmet (strict CSP), CORS, `express-rate-limit`, `compression`, Zod
 - **AI:** `@google/genai` (Vertex AI via Application Default Credentials in production; Gemini API for local dev), `gemini-2.5-flash`
 - **Frontend:** Plain semantic HTML5, CSS custom properties, TypeScript compiled to ES modules (`public/js/`), inline SVG charts, browser Web Speech API
@@ -110,7 +110,7 @@ flowchart TD
 
 ### Prerequisites
 
-- Node.js `>=20` and npm
+- Node.js `>=22.22.2` and npm
 
 ### Steps
 
@@ -172,7 +172,7 @@ npm run build
 
 ## 12. Docker Instructions
 
-Build the production multi-stage image (`node:20-slim`, non-root `node` user, production dependencies only):
+Build the production multi-stage image (`node:22-slim`, non-root `node` user, production dependencies only):
 
 ```bash
 docker build -t mandimitra .
