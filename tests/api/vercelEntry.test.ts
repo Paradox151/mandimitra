@@ -1,16 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+
+const originalGeminiKey = vi.hoisted(() => {
+  const prev = process.env['GEMINI_API_KEY'];
+  process.env['GEMINI_API_KEY'] = '';
+  return prev;
+});
+
+vi.mock('../../src/services/weather.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/weather.js')>();
+  return {
+    ...actual,
+    createOpenMeteoWeatherService: () => new actual.InMemoryWeatherService(),
+  };
+});
+
 import app from '../../src/index.js';
 
 describe('Vercel Express entry point (src/index.ts)', () => {
-  beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network disabled in tests')));
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  afterAll(() => {
+    if (originalGeminiKey === undefined) {
+      delete process.env['GEMINI_API_KEY'];
+    } else {
+      process.env['GEMINI_API_KEY'] = originalGeminiKey;
+    }
   });
 
   it('exports a runnable Express handler function without starting a listener', () => {
