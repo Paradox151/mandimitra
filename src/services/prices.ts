@@ -215,6 +215,24 @@ export async function fetchOptionalLivePrices(params: {
   }
 }
 
+function resolveCsvPath(explicitPath?: string): string {
+  if (explicitPath) {
+    return explicitPath;
+  }
+  const cwdCandidate = path.resolve(process.cwd(), 'data', 'prices.csv');
+  if (fs.existsSync(cwdCandidate)) {
+    return cwdCandidate;
+  }
+  const taskRoot = process.env['LAMBDA_TASK_ROOT'];
+  if (taskRoot) {
+    const lambdaCandidate = path.resolve(taskRoot, 'data', 'prices.csv');
+    if (fs.existsSync(lambdaCandidate)) {
+      return lambdaCandidate;
+    }
+  }
+  return cwdCandidate;
+}
+
 /**
  * Loads prices once from CSV into memory and optionally merges live Agmarknet observations.
  */
@@ -226,7 +244,7 @@ export async function createCsvPriceRepository(
     logger?: Logger;
   } = {},
 ): Promise<PriceRepository> {
-  const resolvedPath = options.csvPath ?? path.resolve(process.cwd(), 'data', 'prices.csv');
+  const resolvedPath = resolveCsvPath(options.csvPath);
   const csvContent = fs.readFileSync(resolvedPath, 'utf8');
   const baseRecords = parsePricesCsv(csvContent);
   const liveRecords = options.dataGovApiKey

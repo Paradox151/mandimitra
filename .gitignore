@@ -5,6 +5,7 @@ node_modules/
 dist/
 public/js/
 coverage/
+.netlify/
 
 # Environment & secrets
 .env

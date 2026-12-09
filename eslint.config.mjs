@@ -10,7 +10,7 @@ export default tseslint.config(
     ignores: ['dist/**', 'public/js/**', 'coverage/**', 'node_modules/**', 'eslint.config.mjs'],
   },
   {
-    files: ['src/**/*.ts', 'scripts/**/*.ts', 'tests/**/*.ts'],
+    files: ['src/**/*.ts', 'scripts/**/*.ts', 'tests/**/*.ts', 'netlify/**/*.ts'],
     ignores: ['src/client/**/*.ts'],
     languageOptions: {
       parserOptions: {
