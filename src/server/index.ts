@@ -1,13 +1,18 @@
 import 'dotenv/config';
+import { createCsvPriceRepository } from '../services/prices.js';
 import { createApp } from './app.js';
 import { getEnv } from './env.js';
 import { createLogger } from './logger.js';
 
-function startServer(): void {
+async function startServer(): Promise<void> {
   try {
     const env = getEnv();
     const logger = createLogger({ level: env.LOG_LEVEL });
-    const app = createApp({ env, logger });
+    const priceRepo = await createCsvPriceRepository({
+      dataGovApiKey: env.DATA_GOV_API_KEY,
+      logger,
+    });
+    const app = createApp({ env, logger, priceRepo });
 
     app.listen(env.PORT, () => {
       logger.info('server_started', {
@@ -25,4 +30,4 @@ function startServer(): void {
   }
 }
 
-startServer();
+void startServer();

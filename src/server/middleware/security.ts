@@ -65,3 +65,10 @@ export function createApiRateLimiter(maxRequests = 30): RequestHandler {
     },
   });
 }
+
+/**
+ * Builds the stricter rate limiter (10 requests per minute per IP) for AI endpoints.
+ */
+export function createAiRateLimiter(maxRequests = 10): RequestHandler {
+  return createApiRateLimiter(maxRequests);
+}
