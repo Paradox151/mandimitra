@@ -3,10 +3,13 @@ import compression from 'compression';
 import express, { type Express } from 'express';
 import { createAiClient, type AiClient } from '../ai/client.js';
 import { AdviceCache } from '../services/adviceCache.js';
+import { createFirebaseServices, type AuthVerifier } from '../services/firebase.js';
+import { createFirestoreHistoryRepository, type HistoryRepository } from '../services/history.js';
 import { createCsvPriceRepository, type PriceRepository } from '../services/prices.js';
 import { createOpenMeteoWeatherService, type WeatherService } from '../services/weather.js';
 import { getEnv, type Env } from './env.js';
 import { createLogger, type Logger } from './logger.js';
+import { createOptionalAuth, createRequireAuth } from './middleware/auth.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createRequestLogger } from './middleware/requestLogger.js';
 import {
@@ -16,9 +19,12 @@ import {
   createSecurityHeadersMiddleware,
 } from './middleware/security.js';
 import { createAdviceRouter, type AdviceApiResponse } from './routes/advice.js';
+import { createConfigRouter } from './routes/config.js';
 import { createHealthRouter } from './routes/health.js';
+import { createHistoryRouter } from './routes/history.js';
 import { createIntentRouter } from './routes/intent.js';
 import { createMetaRouter } from './routes/meta.js';
+import { createProfileRouter } from './routes/profile.js';
 
 /**
  * Optional dependencies injected into createApp for testability and decoupling.
@@ -32,6 +38,8 @@ export interface AppDependencies {
   weatherService?: WeatherService;
   aiClient?: AiClient;
   adviceCache?: AdviceCache<AdviceApiResponse>;
+  authVerifier?: AuthVerifier | null;
+  historyRepo?: HistoryRepository | null;
   nowFn?: () => number;
 }
 
@@ -61,6 +69,18 @@ export function createApp(deps: AppDependencies = {}): Express {
   const priceRepo = deps.priceRepo ?? createLazyCsvPriceRepository(env, logger);
   const weatherService = deps.weatherService ?? createOpenMeteoWeatherService({ logger });
   const aiClient = deps.aiClient ?? createAiClient({ env, logger });
+  const firebaseDefaults =
+    deps.authVerifier === undefined || deps.historyRepo === undefined
+      ? createFirebaseServices(env, logger)
+      : { authVerifier: null, firestore: null };
+  const authVerifier =
+    deps.authVerifier !== undefined ? deps.authVerifier : firebaseDefaults.authVerifier;
+  const historyRepo =
+    deps.historyRepo !== undefined
+      ? deps.historyRepo
+      : firebaseDefaults.firestore
+        ? createFirestoreHistoryRepository(firebaseDefaults.firestore, logger)
+        : null;
   const adviceCache =
     deps.adviceCache ?? new AdviceCache<AdviceApiResponse>(deps.nowFn ? { nowFn: deps.nowFn } : {});
   const aiLimiter = createAiRateLimiter(deps.aiRateLimitMax ?? 10);
@@ -76,24 +96,33 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.use('/api', createApiRateLimiter(deps.apiRateLimitMax ?? 30));
 
   app.use('/api/health', createHealthRouter(env));
+  app.use('/api/config', createConfigRouter(env));
   app.use('/api/meta', createMetaRouter());
   app.use('/api/intent', aiLimiter, createIntentRouter(aiClient));
   app.use(
     '/api/advice',
     aiLimiter,
+    createOptionalAuth(authVerifier, logger),
     createAdviceRouter({
       priceRepo,
       weatherService,
       aiClient,
       adviceCache,
+      historyRepo,
+      logger,
       ...(deps.nowFn ? { nowFn: deps.nowFn } : {}),
     }),
   );
+  app.use('/api/history', createRequireAuth(authVerifier), createHistoryRouter({ historyRepo }));
+  app.use('/api/profile', createRequireAuth(authVerifier), createProfileRouter({ historyRepo }));
   app.use('/api', notFoundHandler);
 
   const publicDir = path.resolve(process.cwd(), 'public');
   app.get('/about', (_req, res) => {
     res.sendFile(path.join(publicDir, 'about.html'));
+  });
+  app.get('/history', (_req, res) => {
+    res.sendFile(path.join(publicDir, 'history.html'));
   });
   app.use(express.static(publicDir));
   app.use(createErrorHandler(logger));

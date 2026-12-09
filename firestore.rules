@@ -1,0 +1,302 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (MandiMitra)
+// ===============================================================
+//
+// This security rules file assumes strictly per-user ownership for all
+// persisted user preferences and saved advice history:
+//
+// Collection: users
+// Document ID: {uid} (must match Firebase Auth request.auth.uid)
+// Fields:
+//   - uid: string (required, immutable, must equal {uid}, 1..128 chars)
+//   - language: string (required, enum: 'hi' | 'en')
+//   - homeMandi: string (optional, enum: 'durg' | 'raipur' | 'rajnandgaon' | 'bilaspur' | 'raigarh')
+//   - crops: list of strings (optional, max 8 items, each in ['onion', 'tomato', 'potato', 'wheat', 'soybean', 'paddy', 'maize', 'chana'])
+//   - updatedAt: string (required, ISO 8601 timestamp string, 19..64 chars)
+//
+// Subcollection: users/{uid}/advice
+// Document ID: {adviceId} (1..128 chars)
+// Fields (all required; records are immutable once created):
+//   - id: string (required, must equal {adviceId}, 1..128 chars)
+//   - uid: string (required, must equal {uid}, 1..128 chars)
+//   - crop: string (required, enum of 8 supported crops)
+//   - mandi: string (required, enum of 5 supported mandis)
+//   - quantityQuintals: number (required, >= 1 and <= 1000)
+//   - storage: string (required, enum: 'NONE' | 'UP_TO_1_WEEK' | 'UP_TO_2_WEEKS' | 'UP_TO_1_MONTH')
+//   - language: string (required, enum: 'hi' | 'en')
+//   - verdict: string (required, enum: 'SELL_NOW' | 'HOLD' | 'SELL_PARTIALLY')
+//   - holdDays: int (required, >= 0 and <= 30)
+//   - sellFractionNow: number (required, >= 0 and <= 1)
+//   - expectedNetGainInr: number (required, bounded [-1000000000, 1000000000])
+//   - expectedPriceRangePerQuintal: map (required, exact keys ['low', 'high'], both numbers in [0, 10000000])
+//   - summaryOneLine: string (required, 1..200 chars)
+//   - reasoning: list of strings (required, 1..8 items, each string 1..240 chars)
+//   - dataQuality: string (required, enum: 'LOW' | 'MEDIUM' | 'HIGH')
+//   - weatherAvailable: bool (required)
+//   - source: string (required, enum: 'gemini' | 'rules-fallback')
+//   - dataLabel: string (required, 1..120 chars)
+//   - createdAt: string (required, 1..64 chars)
+//
+// Note: Users may save/list advice under users/{uid}/advice before ever
+// persisting a users/{uid} profile document, so advice access does not
+// require the parent users/{uid} document to exist beforehand.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path {userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify uid field on create matches authenticated user
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields did not change on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate bounded non-empty string
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate ISO 8601 timestamp string format and bounded length
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 19 &&
+        dateStr.size() <= 64 &&
+        dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?$');
+    }
+
+    // Validate that a map contains only allowed keys
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // ===============================================================
+    // Domain Enum & Field Validators
+    // ===============================================================
+
+    function isValidLanguage(lang) {
+      return lang is string && lang in ['hi', 'en'];
+    }
+
+    function isValidMandi(mandi) {
+      return mandi is string &&
+        mandi in ['durg', 'raipur', 'rajnandgaon', 'bilaspur', 'raigarh'];
+    }
+
+    function isValidCrop(crop) {
+      return crop is string &&
+        crop in ['onion', 'tomato', 'potato', 'wheat', 'soybean', 'paddy', 'maize', 'chana'];
+    }
+
+    function isValidCropsList(crops) {
+      return crops is list &&
+        crops.size() <= 8 &&
+        crops.hasOnly(['onion', 'tomato', 'potato', 'wheat', 'soybean', 'paddy', 'maize', 'chana']);
+    }
+
+    function isValidStorage(storage) {
+      return storage is string &&
+        storage in ['NONE', 'UP_TO_1_WEEK', 'UP_TO_2_WEEKS', 'UP_TO_1_MONTH'];
+    }
+
+    function isValidVerdict(verdict) {
+      return verdict is string &&
+        verdict in ['SELL_NOW', 'HOLD', 'SELL_PARTIALLY'];
+    }
+
+    function isValidDataQuality(quality) {
+      return quality is string &&
+        quality in ['LOW', 'MEDIUM', 'HIGH'];
+    }
+
+    function isValidSource(source) {
+      return source is string &&
+        source in ['gemini', 'rules-fallback'];
+    }
+
+    function isValidPriceRange(priceRange) {
+      return isValidMap(priceRange, ['low', 'high']) &&
+        priceRange.keys().hasAll(['low', 'high']) &&
+        priceRange.low is number &&
+        priceRange.low >= 0 &&
+        priceRange.low <= 10000000 &&
+        priceRange.high is number &&
+        priceRange.high >= 0 &&
+        priceRange.high <= 10000000;
+    }
+
+    function isValidReasoningList(reasoning) {
+      return reasoning is list &&
+        reasoning.size() >= 1 &&
+        reasoning.size() <= 8 &&
+        (reasoning.size() < 1 || isBoundedString(reasoning[0], 1, 240)) &&
+        (reasoning.size() < 2 || isBoundedString(reasoning[1], 1, 240)) &&
+        (reasoning.size() < 3 || isBoundedString(reasoning[2], 1, 240)) &&
+        (reasoning.size() < 4 || isBoundedString(reasoning[3], 1, 240)) &&
+        (reasoning.size() < 5 || isBoundedString(reasoning[4], 1, 240)) &&
+        (reasoning.size() < 6 || isBoundedString(reasoning[5], 1, 240)) &&
+        (reasoning.size() < 7 || isBoundedString(reasoning[6], 1, 240)) &&
+        (reasoning.size() < 8 || isBoundedString(reasoning[7], 1, 240));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in create & update rules)
+    // ===============================================================
+
+    function isValidUserProfile(data, uid) {
+      return hasOnlyAllowedFields(['uid', 'language', 'homeMandi', 'crops', 'updatedAt']) &&
+        hasRequiredFields(['uid', 'language', 'updatedAt']) &&
+        isBoundedString(data.uid, 1, 128) &&
+        data.uid == uid &&
+        isValidLanguage(data.language) &&
+        (!('homeMandi' in data) || isValidMandi(data.homeMandi)) &&
+        (!('crops' in data) || isValidCropsList(data.crops)) &&
+        isValidDateString(data.updatedAt);
+    }
+
+    function isValidAdviceRecord(data, uid, adviceId) {
+      return hasOnlyAllowedFields([
+          'id',
+          'uid',
+          'crop',
+          'mandi',
+          'quantityQuintals',
+          'storage',
+          'language',
+          'verdict',
+          'holdDays',
+          'sellFractionNow',
+          'expectedNetGainInr',
+          'expectedPriceRangePerQuintal',
+          'summaryOneLine',
+          'reasoning',
+          'dataQuality',
+          'weatherAvailable',
+          'source',
+          'dataLabel',
+          'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'uid',
+          'crop',
+          'mandi',
+          'quantityQuintals',
+          'storage',
+          'language',
+          'verdict',
+          'holdDays',
+          'sellFractionNow',
+          'expectedNetGainInr',
+          'expectedPriceRangePerQuintal',
+          'summaryOneLine',
+          'reasoning',
+          'dataQuality',
+          'weatherAvailable',
+          'source',
+          'dataLabel',
+          'createdAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == adviceId &&
+        isBoundedString(data.uid, 1, 128) &&
+        data.uid == uid &&
+        isValidCrop(data.crop) &&
+        isValidMandi(data.mandi) &&
+        data.quantityQuintals is number &&
+        data.quantityQuintals >= 1 &&
+        data.quantityQuintals <= 1000 &&
+        isValidStorage(data.storage) &&
+        isValidLanguage(data.language) &&
+        isValidVerdict(data.verdict) &&
+        data.holdDays is int &&
+        data.holdDays >= 0 &&
+        data.holdDays <= 30 &&
+        data.sellFractionNow is number &&
+        data.sellFractionNow >= 0 &&
+        data.sellFractionNow <= 1 &&
+        data.expectedNetGainInr is number &&
+        data.expectedNetGainInr >= -1000000000 &&
+        data.expectedNetGainInr <= 1000000000 &&
+        isValidPriceRange(data.expectedPriceRangePerQuintal) &&
+        isBoundedString(data.summaryOneLine, 1, 200) &&
+        isValidReasoningList(data.reasoning) &&
+        isValidDataQuality(data.dataQuality) &&
+        data.weatherAvailable is bool &&
+        isValidSource(data.source) &&
+        isBoundedString(data.dataLabel, 1, 120) &&
+        isBoundedString(data.createdAt, 1, 64);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User profile & preferences: strictly owner-only CRUD with full schema validation
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        uidUnchanged() &&
+        isValidUserProfile(request.resource.data, uid);
+      allow update: if isOwner(uid) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid']) &&
+        isValidUserProfile(request.resource.data, uid);
+      allow delete: if isOwner(uid);
+
+      // Saved advice history: owner-only read, create, and delete; no overwrites/updates
+      match /advice/{adviceId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          uidUnchanged() &&
+          isValidAdviceRecord(request.resource.data, uid, adviceId);
+        allow update: if false;
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // Default deny all reads and writes for every other path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

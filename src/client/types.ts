@@ -159,6 +159,9 @@ export interface AdviceResponse {
     weatherRisk: {
       score: number;
       flags: string[];
+      heavyRainDays?: number;
+      heatWaveDays?: number;
+      highHumidityDays?: number;
       spoilageAlert: boolean;
     };
     dataQuality: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -176,6 +179,8 @@ export interface AdviceResponse {
     distanceKm: number;
     transportCostPerQuintal: number;
     netPricePerQuintal: number;
+    arrivalsQuintals?: number;
+    latestDate?: string;
   }>;
   meta: {
     source: 'gemini' | 'rules-fallback';
@@ -183,5 +188,75 @@ export interface AdviceResponse {
     weatherAvailable: boolean;
     dataLabel: string;
     generatedAt: string;
+    historySaved?: boolean;
+    historyId?: string;
   };
+}
+
+/**
+ * Public Firebase web configuration returned by GET /api/config.
+ */
+export interface FirebaseConfigResponse {
+  firebaseConfigured: boolean;
+  firebase: {
+    apiKey: string;
+    authDomain: string;
+    projectId: string;
+    appId: string;
+  } | null;
+}
+
+/**
+ * Authenticated user session summary on the client.
+ */
+export interface AuthSessionUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  isAnonymous: boolean;
+}
+
+/**
+ * Saved advice record returned by GET /api/history and POST /api/history.
+ */
+export interface SavedAdviceRecord {
+  id: string;
+  uid: string;
+  crop: CropId;
+  mandi: MandiId;
+  quantityQuintals: number;
+  storage: StorageCapability;
+  language: 'hi' | 'en';
+  verdict: 'SELL_NOW' | 'HOLD' | 'SELL_PARTIALLY';
+  holdDays: number;
+  sellFractionNow: number;
+  expectedNetGainInr: number;
+  expectedPriceRangePerQuintal: { low: number; high: number };
+  summaryOneLine: string;
+  reasoning: string[];
+  dataQuality: 'LOW' | 'MEDIUM' | 'HIGH';
+  weatherAvailable: boolean;
+  source: 'gemini' | 'rules-fallback';
+  dataLabel: string;
+  createdAt: string;
+}
+
+/**
+ * User preferences stored in Firestore via GET/PUT /api/profile.
+ */
+export interface UserProfile {
+  uid: string;
+  language: 'hi' | 'en';
+  homeMandi?: MandiId;
+  crops?: CropId[];
+  updatedAt: string;
+}
+
+/**
+ * Payload sent to PUT /api/profile.
+ */
+export interface UserProfileUpdate {
+  language?: 'hi' | 'en';
+  homeMandi?: MandiId | null;
+  crops?: CropId[];
 }

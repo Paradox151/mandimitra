@@ -22,7 +22,17 @@
         </a>
         <nav class="header-nav" aria-label="Primary navigation">
           <a class="nav-link" id="nav-advisor" href="/" aria-current="page">सलाह लें</a>
+          <a class="nav-link" id="nav-history" href="/history">मेरी सलाह</a>
           <a class="nav-link" id="nav-about" href="/about">तरीका समझें</a>
+          <button
+            type="button"
+            id="auth-toggle-btn"
+            class="btn btn-outline"
+            aria-expanded="false"
+            aria-controls="auth-panel"
+          >
+            साइन इन
+          </button>
           <button
             type="button"
             id="lang-toggle"
@@ -33,6 +43,21 @@
             English
           </button>
         </nav>
+      </div>
+      <div id="auth-panel" class="container auth-panel" hidden>
+        <p id="auth-user-label" class="auth-user-label"></p>
+        <div class="action-row">
+          <button type="button" id="auth-google-btn" class="btn btn-primary">
+            Google से साइन इन करें
+          </button>
+          <button type="button" id="auth-guest-btn" class="btn btn-secondary">
+            अतिथि के रूप में जारी रखें
+          </button>
+          <button type="button" id="auth-signout-btn" class="btn btn-outline" hidden>
+            साइन आउट
+          </button>
+        </div>
+        <p id="auth-status-note" class="voice-status" aria-live="polite" hidden></p>
       </div>
     </header>
 
@@ -145,7 +170,13 @@
             <p id="storage-error" class="field-error" role="alert" hidden></p>
           </div>
 
-          <button type="submit" id="submit-advice-btn" class="btn btn-primary">सलाह देखें</button>
+          <div class="action-row">
+            <button type="submit" id="submit-advice-btn" class="btn btn-primary">सलाह देखें</button>
+            <button type="button" id="save-default-mandi-btn" class="btn btn-secondary" hidden>
+              इस मंडी को डिफ़ॉल्ट चुनें
+            </button>
+          </div>
+          <p id="profile-save-status" class="voice-status" aria-live="polite" hidden></p>
         </form>
       </section>
 

@@ -116,6 +116,8 @@ export interface HoldEconomicsResult {
 export interface MandiPriceInput {
   mandi: MandiId;
   pricePerQuintal: number;
+  arrivalsQuintals?: number;
+  latestDate?: string;
 }
 
 /**
@@ -127,6 +129,8 @@ export interface MandiComparisonEntry {
   distanceKm: number;
   transportCostPerQuintal: number;
   netPricePerQuintal: number;
+  arrivalsQuintals?: number;
+  latestDate?: string;
 }
 
 /**

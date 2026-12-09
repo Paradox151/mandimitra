@@ -18,8 +18,11 @@ import type {
   HoldEconomicsResult,
 } from '../../analytics/types.js';
 import type { AdviceCache } from '../../services/adviceCache.js';
+import type { HistoryRepository } from '../../services/history.js';
 import type { PriceRepository } from '../../services/prices.js';
 import type { WeatherService } from '../../services/weather.js';
+import type { Logger } from '../logger.js';
+import { getAuthUser } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { asyncHandler, parseBody } from '../middleware/validate.js';
 
@@ -73,6 +76,8 @@ export interface AdviceApiResponse {
     distanceKm: number;
     transportCostPerQuintal: number;
     netPricePerQuintal: number;
+    arrivalsQuintals?: number;
+    latestDate?: string;
   }>;
   meta: {
     source: GeneratedAdvice['source'];
@@ -80,6 +85,8 @@ export interface AdviceApiResponse {
     weatherAvailable: boolean;
     dataLabel: string;
     generatedAt: string;
+    historySaved?: boolean;
+    historyId?: string;
   };
 }
 
@@ -193,7 +200,47 @@ export interface AdviceRouterDeps {
   weatherService: WeatherService;
   aiClient: AiClient;
   adviceCache: AdviceCache<AdviceApiResponse>;
+  historyRepo?: HistoryRepository | null;
+  logger?: Logger;
   nowFn?: () => number;
+}
+
+async function tryPersistAdvice(params: {
+  uid: string | undefined;
+  payload: AdviceApiResponse;
+  deps: AdviceRouterDeps;
+}): Promise<{ historySaved: boolean; historyId?: string }> {
+  const { uid, payload, deps } = params;
+  if (!uid || !deps.historyRepo) {
+    return { historySaved: false };
+  }
+  try {
+    const saved = await deps.historyRepo.saveAdvice(uid, {
+      crop: payload.request.crop,
+      mandi: payload.request.mandi,
+      quantityQuintals: payload.request.quantityQuintals,
+      storage: payload.request.storage,
+      language: payload.request.language,
+      verdict: payload.advice.verdict,
+      holdDays: payload.advice.hold_days,
+      sellFractionNow: payload.advice.sell_fraction_now,
+      expectedNetGainInr: payload.advice.expected_net_gain_inr,
+      expectedPriceRangePerQuintal: payload.advice.expected_price_range_per_quintal,
+      summaryOneLine: payload.advice.summary_one_line,
+      reasoning: payload.advice.reasoning,
+      dataQuality: payload.data_summary.dataQuality,
+      weatherAvailable: payload.meta.weatherAvailable,
+      source: payload.meta.source,
+      dataLabel: payload.meta.dataLabel,
+    });
+    return { historySaved: true, historyId: saved.id };
+  } catch (err) {
+    deps.logger?.warn('history_autosave_failed', {
+      uid,
+      reason: err instanceof Error ? err.message : 'unknown_error',
+    });
+    return { historySaved: false };
+  }
 }
 
 async function computeAndCacheAdvice(
@@ -249,14 +296,40 @@ export function createAdviceRouter(deps: AdviceRouterDeps): Router {
         storage: parsed.storage,
         language: parsed.language,
       };
+      const authUser = getAuthUser(res);
       const cacheKey = deps.adviceCache.buildKey(inputs);
       const cached = deps.adviceCache.get(cacheKey);
       if (cached) {
-        res.status(200).json({ ...cached, meta: { ...cached.meta, cached: true } });
+        const persisted = await tryPersistAdvice({
+          uid: authUser?.uid,
+          payload: cached,
+          deps,
+        });
+        res.status(200).json({
+          ...cached,
+          meta: {
+            ...cached.meta,
+            cached: true,
+            ...(authUser ? { historySaved: persisted.historySaved } : {}),
+            ...(persisted.historyId ? { historyId: persisted.historyId } : {}),
+          },
+        });
         return;
       }
       const responsePayload = await computeAndCacheAdvice(inputs, cacheKey, deps, nowFn());
-      res.status(200).json(responsePayload);
+      const persisted = await tryPersistAdvice({
+        uid: authUser?.uid,
+        payload: responsePayload,
+        deps,
+      });
+      res.status(200).json({
+        ...responsePayload,
+        meta: {
+          ...responsePayload.meta,
+          ...(authUser ? { historySaved: persisted.historySaved } : {}),
+          ...(persisted.historyId ? { historyId: persisted.historyId } : {}),
+        },
+      });
     }),
   );
 

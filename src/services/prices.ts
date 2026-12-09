@@ -131,7 +131,12 @@ export class InMemoryPriceRepository implements PriceRepository {
       const series = this.seriesByKey.get(`${crop}:${mandi}`);
       const lastPoint = series?.[series.length - 1];
       if (lastPoint) {
-        latest.push({ mandi, pricePerQuintal: lastPoint.modalPricePerQuintal });
+        latest.push({
+          mandi,
+          pricePerQuintal: lastPoint.modalPricePerQuintal,
+          arrivalsQuintals: lastPoint.arrivalsQuintals,
+          latestDate: lastPoint.date,
+        });
       }
     }
     return latest;

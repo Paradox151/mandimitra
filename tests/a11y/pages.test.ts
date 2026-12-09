@@ -70,6 +70,11 @@ describe('Served HTML pages, accessibility landmarks, CSS tokens, and CORS', () 
     expect(aboutRes.status).toBe(200);
     expect(aboutRes.headers['content-type']).toContain('text/html');
     assertPageAccessibility(aboutRes.text, 'hi');
+
+    const historyRes = await request(app).get('/history');
+    expect(historyRes.status).toBe(200);
+    expect(historyRes.headers['content-type']).toContain('text/html');
+    assertPageAccessibility(historyRes.text, 'hi');
   });
 
   it('rejects unapproved cross-origin requests when CORS_ORIGIN is unset', async () => {

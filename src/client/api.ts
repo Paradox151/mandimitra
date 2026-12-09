@@ -2,8 +2,12 @@ import type { LanguageCode } from './i18n/types.js';
 import type {
   AdviceRequestPayload,
   AdviceResponse,
+  FirebaseConfigResponse,
   IntentResponse,
   MetaResponse,
+  SavedAdviceRecord,
+  UserProfile,
+  UserProfileUpdate,
 } from './types.js';
 
 /**
@@ -61,16 +65,104 @@ export async function postIntent(
 }
 
 /**
- * Requests structured Sell vs. Hold advice from POST /api/advice.
+ * Requests structured Sell vs. Hold advice from POST /api/advice (attaching auth token when signed in).
  */
 export async function postAdvice(
   payload: AdviceRequestPayload,
   fetchFn: typeof fetch = fetch,
+  authToken?: string | null,
 ): Promise<AdviceResponse> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
   const response = await fetchFn('/api/advice', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers,
     body: JSON.stringify(payload),
   });
   return parseApiResponse<AdviceResponse>(response);
+}
+
+/**
+ * Loads public Firebase Web SDK config from GET /api/config.
+ */
+export async function fetchFirebaseConfig(
+  fetchFn: typeof fetch = fetch,
+): Promise<FirebaseConfigResponse> {
+  const response = await fetchFn('/api/config', { headers: { Accept: 'application/json' } });
+  return parseApiResponse<FirebaseConfigResponse>(response);
+}
+
+/**
+ * Lists saved advice history for the signed-in user from GET /api/history.
+ */
+export async function fetchHistory(
+  authToken: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ items: SavedAdviceRecord[] }> {
+  const response = await fetchFn('/api/history', {
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${authToken}`,
+    },
+  });
+  return parseApiResponse<{ items: SavedAdviceRecord[] }>(response);
+}
+
+/**
+ * Deletes a saved advice entry belonging to the signed-in user via DELETE /api/history/:id.
+ */
+export async function deleteHistoryEntry(
+  authToken: string,
+  id: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ deleted: boolean; id: string }> {
+  const response = await fetchFn(`/api/history/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${authToken}`,
+    },
+  });
+  return parseApiResponse<{ deleted: boolean; id: string }>(response);
+}
+
+/**
+ * Loads signed-in user preferences from GET /api/profile.
+ */
+export async function fetchProfile(
+  authToken: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ profile: UserProfile }> {
+  const response = await fetchFn('/api/profile', {
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${authToken}`,
+    },
+  });
+  return parseApiResponse<{ profile: UserProfile }>(response);
+}
+
+/**
+ * Saves user preferences via PUT /api/profile.
+ */
+export async function updateProfile(
+  authToken: string,
+  update: UserProfileUpdate,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ profile: UserProfile }> {
+  const response = await fetchFn('/api/profile', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${authToken}`,
+    },
+    body: JSON.stringify(update),
+  });
+  return parseApiResponse<{ profile: UserProfile }>(response);
 }

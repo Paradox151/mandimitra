@@ -142,19 +142,38 @@ Open `http://localhost:8080` in your browser.
 
 All environment variables are documented in `.env.example` and validated at startup by `src/server/env.ts`:
 
-| Variable                | Required      | Default            | Description                                                                            |
-| ----------------------- | ------------- | ------------------ | -------------------------------------------------------------------------------------- |
-| `NODE_ENV`              | No            | `development`      | `development`, `test`, or `production`                                                 |
-| `PORT`                  | No            | `8080`             | HTTP port (`1–65535`; provided automatically by Cloud Run)                             |
-| `LOG_LEVEL`             | No            | `info`             | `debug`, `info`, `warn`, or `error`                                                    |
-| `AI_PROVIDER`           | No            | `gemini-api`       | `vertex` (Cloud Run ADC) or `gemini-api` (local dev)                                   |
-| `GEMINI_API_KEY`        | No            | `""`               | Gemini API key for local `gemini-api` mode (server-only; falls back to rules if empty) |
-| `GEMINI_MODEL`          | No            | `gemini-2.5-flash` | Gemini model ID                                                                        |
-| `GOOGLE_CLOUD_PROJECT`  | When `vertex` | `""`               | GCP Project ID (required when `AI_PROVIDER=vertex`)                                    |
-| `GOOGLE_CLOUD_LOCATION` | When `vertex` | `us-central1`      | Vertex AI region                                                                       |
-| `DATA_GOV_API_KEY`      | No            | `""`               | Optional data.gov.in Agmarknet API key                                                 |
-| `CORS_ORIGIN`           | No            | `""`               | Comma-separated allowed origins (same-origin only when empty)                          |
-| `FIREBASE_*`            | No (P1)       | `""`               | Reserved for future P1 Firebase Auth/Firestore integration                             |
+| Variable                   | Required       | Default            | Description                                                                            |
+| -------------------------- | -------------- | ------------------ | -------------------------------------------------------------------------------------- |
+| `NODE_ENV`                 | No             | `development`      | `development`, `test`, or `production`                                                 |
+| `PORT`                     | No             | `8080`             | HTTP port (`1–65535`; provided automatically by Cloud Run)                             |
+| `LOG_LEVEL`                | No             | `info`             | `debug`, `info`, `warn`, or `error`                                                    |
+| `AI_PROVIDER`              | No             | `gemini-api`       | `vertex` (Cloud Run ADC) or `gemini-api` (local dev)                                   |
+| `GEMINI_API_KEY`           | No             | `""`               | Gemini API key for local `gemini-api` mode (server-only; falls back to rules if empty) |
+| `GEMINI_MODEL`             | No             | `gemini-2.5-flash` | Gemini model ID                                                                        |
+| `GOOGLE_CLOUD_PROJECT`     | When `vertex`  | `""`               | GCP Project ID (required when `AI_PROVIDER=vertex`)                                    |
+| `GOOGLE_CLOUD_LOCATION`    | When `vertex`  | `us-central1`      | Vertex AI region                                                                       |
+| `DATA_GOV_API_KEY`         | No             | `""`               | Optional data.gov.in Agmarknet API key                                                 |
+| `CORS_ORIGIN`              | No             | `""`               | Comma-separated allowed origins (same-origin only when empty)                          |
+| `FIREBASE_PROJECT_ID`      | For P1 History | `""`               | Firebase Project ID for Admin SDK token verification & Firestore                       |
+| `FIREBASE_CLIENT_EMAIL`    | For P1 History | `""`               | Service account client email (server-only, never commit)                               |
+| `FIREBASE_PRIVATE_KEY`     | For P1 History | `""`               | Service account private key (`\n` escaped, server-only, never commit)                  |
+| `FIREBASE_WEB_API_KEY`     | For P1 Auth UI | `""`               | Public Firebase Web App API key (served by `GET /api/config`)                          |
+| `FIREBASE_WEB_AUTH_DOMAIN` | For P1 Auth UI | `""`               | Public Firebase Auth domain (e.g. `<project-id>.firebaseapp.com`)                      |
+| `FIREBASE_WEB_PROJECT_ID`  | For P1 Auth UI | `""`               | Public Firebase Project ID for Web SDK                                                 |
+| `FIREBASE_WEB_APP_ID`      | For P1 Auth UI | `""`               | Public Firebase Web App ID                                                             |
+
+### 10A. Firebase Auth & Firestore Setup (Optional P1 History & Profiles)
+
+Core voice/form advice works without signing in. To enable Google/Anonymous Sign-In, saved `/history`, and profile preferences:
+
+1. Create a Firebase project in the [Firebase Console](https://console.firebase.google.com/) and enable **Authentication -> Sign-in method -> Google** and **Anonymous**.
+2. Under **Authentication -> Settings -> Authorized domains**, ensure `localhost` and your deployed production hostname are listed.
+3. Enable **Cloud Firestore** in Native mode and deploy the owner-only security rules in `firestore.rules` (`firebase.json` is preconfigured):
+   ```bash
+   npx -y firebase-tools@latest deploy --only firestore:rules
+   ```
+4. Register a **Web App** in Firebase Project Settings and set `FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_AUTH_DOMAIN`, `FIREBASE_WEB_PROJECT_ID`, and `FIREBASE_WEB_APP_ID` in your local `.env` (never commit `.env`).
+5. Generate a **Service Account** key (Project Settings -> Service Accounts) and set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` in `.env` (never commit the JSON key file). On Cloud Run with Vertex AI/Firestore, `FIREBASE_PROJECT_ID` alone can use Application Default Credentials with `roles/datastore.user`.
 
 ---
 
@@ -227,10 +246,10 @@ docker run --rm -p 8080:8080 -e PORT=8080 -e AI_PROVIDER=gemini-api mandimitra
 
 ## 15. Known Limitations & Future Scope
 
-- **Current Limitations (P0):**
+- **Current Implementation Status (P0 + P1):**
+  - Core voice/form advice (`/`, `/about`), deterministic analytics + Gemini structured output + rule fallback, Firebase Authentication (Google & guest) with Firestore advice history (`/history`) and profile preferences, Nearby Mandi Comparison (price, arrivals, net return, freshness), Canvas Share Card (1080x1080 PNG + WhatsApp/Web Share), and Crop Spoilage Alerts are implemented.
   - Price series use seeded demonstration data unless `DATA_GOV_API_KEY` is supplied.
   - Web Speech API voice input support varies across mobile browsers (unsupported browsers automatically display the manual form).
   - Recommendations are statistical and weather-based estimates, **not financial advice or guaranteed profit**.
-- **Planned Later Phases (Not Yet Implemented):**
-  - **P1:** Firebase Authentication & Firestore history (`/history`), WhatsApp share card, nearby mandi comparison UI panel, and spoilage alert banners.
-  - **P2:** FPO CSV batch mode (`/fpo`) and historical rule-engine backtest (`/api/backtest`).
+- **Planned Later Phases (P2):**
+  - FPO CSV batch mode (`/fpo`) and historical rule-engine backtest (`/api/backtest`).

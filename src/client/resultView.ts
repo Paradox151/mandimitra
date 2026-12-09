@@ -1,6 +1,7 @@
 import { renderPriceChart } from './chart.js';
 import type { LanguageCode, UiStrings } from './i18n/types.js';
-import type { AdviceResponse } from './types.js';
+import { shareOrDownloadAdviceCard } from './shareCard.js';
+import type { AdviceResponse, MetaResponse } from './types.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -96,6 +97,10 @@ function buildVerdictBanner(
   voiceStatus.id = 'voice-playback-status';
   voiceStatus.setAttribute('aria-live', 'polite');
   banner.append(controls, voiceStatus);
+
+  if (data.meta.historySaved) {
+    banner.appendChild(el('p', 'history-saved-badge', strings.historySavedBadge));
+  }
   return banner;
 }
 
@@ -128,6 +133,81 @@ function buildMetricsGrid(
   return grid;
 }
 
+function buildSpoilageAlertSection(data: AdviceResponse, strings: UiStrings): HTMLElement {
+  const { weatherAvailable, weatherRisk } = data.data_summary;
+  const spoilageRate = data.economics.assumptions.spoilageRatePercentPerDay;
+
+  if (!weatherAvailable) {
+    const box = el('section', 'spoilage-alert spoilage-missing');
+    box.id = 'spoilage-alert-box';
+    box.append(
+      el('h3', 'spoilage-title', strings.spoilageWeatherMissingTitle),
+      el('p', undefined, strings.spoilageWeatherMissingBody),
+      el(
+        'p',
+        'muted-text',
+        `${strings.spoilagePerishableNote} ${spoilageRate}% / ${strings.daysLabel}`,
+      ),
+    );
+    return box;
+  }
+
+  const hasWatch = weatherRisk.flags.length > 0 || weatherRisk.score >= 30;
+  const boxClass = weatherRisk.spoilageAlert
+    ? 'spoilage-alert spoilage-high'
+    : hasWatch
+      ? 'spoilage-alert spoilage-watch'
+      : 'spoilage-alert spoilage-calm';
+  const box = el('section', boxClass);
+  box.id = 'spoilage-alert-box';
+
+  const titleText = weatherRisk.spoilageAlert
+    ? strings.spoilageAlertHighTitle
+    : hasWatch
+      ? strings.spoilageAlertWatchTitle
+      : strings.spoilageUrgencyCalm;
+  box.appendChild(el('h3', 'spoilage-title', titleText));
+
+  const triggers: string[] = [];
+  if ((weatherRisk.heatWaveDays ?? 0) > 0 || weatherRisk.flags.includes('HEAT_WAVE_SPOILAGE')) {
+    triggers.push(`${strings.spoilageHeatTrigger} ${weatherRisk.heatWaveDays ?? 1}`);
+  }
+  if (
+    (weatherRisk.heavyRainDays ?? 0) >= 2 ||
+    weatherRisk.flags.includes('RAIN_STORAGE_SPOILAGE')
+  ) {
+    triggers.push(`${strings.spoilageRainTrigger} ${weatherRisk.heavyRainDays ?? 2}`);
+  }
+  if (
+    (weatherRisk.highHumidityDays ?? 0) >= 2 ||
+    weatherRisk.flags.includes('HIGH_HUMIDITY_FUNGAL')
+  ) {
+    triggers.push(`${strings.spoilageHumidityTrigger} ${weatherRisk.highHumidityDays ?? 2}`);
+  }
+
+  if (triggers.length > 0) {
+    const list = el('ul', 'reasons-list');
+    for (const item of triggers) {
+      list.appendChild(el('li', undefined, item));
+    }
+    box.appendChild(list);
+  }
+
+  if (weatherRisk.spoilageAlert) {
+    box.appendChild(el('p', 'spoilage-urgency', strings.spoilageUrgencyHigh));
+  } else if (hasWatch) {
+    box.appendChild(el('p', 'spoilage-urgency', strings.spoilageUrgencyWatch));
+  }
+  box.appendChild(
+    el(
+      'p',
+      'muted-text',
+      `${strings.spoilagePerishableNote} ${spoilageRate}% / ${strings.daysLabel} • ${strings.spoilageUncertaintyNote}`,
+    ),
+  );
+  return box;
+}
+
 function buildEconomicsSection(
   data: AdviceResponse,
   strings: UiStrings,
@@ -149,6 +229,127 @@ function buildEconomicsSection(
     dl.appendChild(row);
   }
   section.appendChild(dl);
+  return section;
+}
+
+function buildMandiComparisonSection(
+  data: AdviceResponse,
+  strings: UiStrings,
+  lang: LanguageCode,
+): HTMLElement {
+  const section = el('section', 'result-section');
+  section.id = 'mandi-comparison-section';
+  section.appendChild(el('h3', undefined, strings.mandiComparisonTitle));
+
+  const ranked = data.mandi_comparison;
+  const top = ranked[0];
+  const current = ranked.find((m) => m.mandi === data.request.mandi);
+  if (top && current) {
+    const topName = lang === 'hi' ? top.nameHi : top.nameEn;
+    const diff = top.netPricePerQuintal - current.netPricePerQuintal;
+    const hintText =
+      top.mandi !== current.mandi && diff > 0
+        ? `${strings.mandiComparisonBestHint} ${topName} (+${formatInr(diff, lang)} / ${strings.perQuintalUnit})`
+        : strings.mandiComparisonTopHere;
+    section.appendChild(el('p', 'mandi-best-hint', hintText));
+  }
+
+  const tableWrap = el('div', 'table-scroll');
+  const table = el('table', 'mandi-table');
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  const headers = [
+    strings.mandiColMandi,
+    strings.mandiColPrice,
+    strings.mandiColArrivals,
+    strings.mandiColDistance,
+    strings.mandiColNetPrice,
+    strings.mandiColFreshness,
+  ];
+  for (const label of headers) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = label;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const rowData of ranked) {
+    const isSelected = rowData.mandi === data.request.mandi;
+    const tr = document.createElement('tr');
+    if (isSelected) {
+      tr.className = 'mandi-row-selected';
+    }
+    const mandiName = lang === 'hi' ? rowData.nameHi : rowData.nameEn;
+    const cells = [
+      isSelected ? `${mandiName} (${strings.mandiSelectedBadge})` : mandiName,
+      formatInr(rowData.pricePerQuintal, lang),
+      rowData.arrivalsQuintals !== undefined
+        ? `${rowData.arrivalsQuintals} ${strings.historyQuantityUnit}`
+        : '—',
+      `${rowData.distanceKm} km (-${formatInr(rowData.transportCostPerQuintal, lang)})`,
+      formatInr(rowData.netPricePerQuintal, lang),
+      rowData.latestDate ?? '—',
+    ];
+    for (const val of cells) {
+      const td = document.createElement('td');
+      td.textContent = val;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  tableWrap.appendChild(table);
+  section.append(
+    tableWrap,
+    el('p', 'muted-text', `${strings.mandiAssumptionsNote} ${strings.mandiComparisonDisclaimer}`),
+  );
+  return section;
+}
+
+function buildShareCardSection(
+  data: AdviceResponse,
+  strings: UiStrings,
+  lang: LanguageCode,
+  meta: MetaResponse | null,
+): HTMLElement {
+  const section = el('section', 'result-section share-section');
+  section.id = 'share-card-section';
+  section.appendChild(el('h3', undefined, strings.shareSectionTitle));
+
+  const actions = el('div', 'action-row');
+  const statusEl = el('p', 'voice-status', strings.shareStatusReady);
+  statusEl.id = 'share-card-status';
+  statusEl.setAttribute('aria-live', 'polite');
+
+  const triggerShare = async (mode: 'whatsapp' | 'download'): Promise<void> => {
+    try {
+      const res = await shareOrDownloadAdviceCard({ mode, data, strings, lang, meta });
+      statusEl.textContent =
+        res.method === 'web-share' ? strings.shareStatusShared : strings.shareStatusDownloaded;
+    } catch {
+      statusEl.textContent = strings.shareStatusFailed;
+    }
+  };
+
+  const whatsappBtn = el('button', 'btn btn-primary', strings.shareWhatsAppBtn);
+  whatsappBtn.type = 'button';
+  whatsappBtn.id = 'share-whatsapp-btn';
+  whatsappBtn.addEventListener('click', () => {
+    void triggerShare('whatsapp');
+  });
+
+  const downloadBtn = el('button', 'btn btn-secondary', strings.downloadCardBtn);
+  downloadBtn.type = 'button';
+  downloadBtn.id = 'download-card-btn';
+  downloadBtn.addEventListener('click', () => {
+    void triggerShare('download');
+  });
+
+  actions.append(whatsappBtn, downloadBtn);
+  section.append(actions, statusEl, el('p', 'muted-text', strings.shareDisclaimerLine));
   return section;
 }
 
@@ -233,24 +434,27 @@ function buildDataSummarySection(
 }
 
 /**
- * Renders the full Sell vs. Hold advice result card into the given container.
+ * Renders the full Sell vs. Hold advice result card including spoilage alerts, mandi comparison, and share card.
  */
 export function renderAdviceResult(params: {
   container: HTMLElement;
   data: AdviceResponse;
   strings: UiStrings;
   lang: LanguageCode;
+  meta?: MetaResponse | null;
   onReplay: () => void;
   onStop: () => void;
 }): void {
-  const { container, data, strings, lang, onReplay, onStop } = params;
+  const { container, data, strings, lang, meta = null, onReplay, onStop } = params;
   container.replaceChildren();
 
   const card = el('article', 'result-card');
   card.appendChild(buildVerdictBanner(data, strings, onReplay, onStop));
   card.appendChild(buildMetricsGrid(data, strings, lang));
+  card.appendChild(buildSpoilageAlertSection(data, strings));
   card.appendChild(buildEconomicsSection(data, strings, lang));
   card.appendChild(buildReasonsAndRisks(data, strings));
+  card.appendChild(buildMandiComparisonSection(data, strings, lang));
 
   const chartSection = el('section', 'result-section');
   chartSection.appendChild(el('h3', undefined, strings.chartTitle));
@@ -259,6 +463,7 @@ export function renderAdviceResult(params: {
   chartSection.appendChild(chartContainer);
   card.appendChild(chartSection);
 
+  card.appendChild(buildShareCardSection(data, strings, lang, meta));
   card.appendChild(buildDataSummarySection(data, strings, lang));
 
   const disclaimer = el('aside', 'disclaimer-box');

@@ -98,6 +98,10 @@ export function compareMandis(
       distanceKm,
       transportCostPerQuintal,
       netPricePerQuintal,
+      ...(entry.arrivalsQuintals !== undefined
+        ? { arrivalsQuintals: cleanZero(entry.arrivalsQuintals) }
+        : {}),
+      ...(entry.latestDate !== undefined ? { latestDate: entry.latestDate } : {}),
     };
   });
 

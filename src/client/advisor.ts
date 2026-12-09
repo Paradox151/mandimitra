@@ -1,4 +1,18 @@
-import { ApiClientError, fetchMeta, postAdvice, postIntent } from './api.js';
+import {
+  ApiClientError,
+  fetchMeta,
+  fetchProfile,
+  postAdvice,
+  postIntent,
+  updateProfile,
+} from './api.js';
+import {
+  bindHeaderAuthControls,
+  createFirebaseAuthController,
+  syncHeaderAuthUi,
+  type FirebaseAuthController,
+  type FirebaseModularSdk,
+} from './firebase.js';
 import { applyLanguage, getStrings, loadSavedLanguage, type LanguageCode } from './i18n/index.js';
 import { renderAdviceResult } from './resultView.js';
 import type {
@@ -30,6 +44,7 @@ interface AdvisorState {
   lastAdvice: AdviceResponse | null;
   pendingIntent: IntentResponse | null;
   recognitionSession: VoiceRecognitionSession | null;
+  authController: FirebaseAuthController;
 }
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -86,6 +101,7 @@ function populateTextNodes(state: AdvisorState): void {
   setText('skip-link', s.skipToContent);
   setText('brand-title', s.appName);
   setText('nav-advisor', s.navAdvisor);
+  setText('nav-history', s.navHistory);
   setText('nav-about', s.navAbout);
   const langBtn = byId<HTMLButtonElement>('lang-toggle');
   langBtn.textContent = s.langToggleLabel;
@@ -107,6 +123,7 @@ function populateTextNodes(state: AdvisorState): void {
   setText('quantity-hint', s.quantityHint);
   setText('storage-label', s.storageLabel);
   setText('submit-advice-btn', s.submitAdviceBtn);
+  setText('save-default-mandi-btn', s.saveDefaultMandiBtn);
   setText('footer-note', s.footerNote);
 }
 
@@ -119,8 +136,17 @@ function applyStaticLabels(state: AdvisorState): void {
   toggleBtn.setAttribute('aria-expanded', String(state.formExpanded));
   updateMicButtonUi(state);
   populateSelectOptions(state);
+  syncHeaderAuthUi({ controller: state.authController, strings: s });
+  updateSaveProfileButton(state);
   if (state.lastAdvice) {
     renderResultForState(state);
+  }
+}
+
+function updateSaveProfileButton(state: AdvisorState): void {
+  const btn = document.getElementById('save-default-mandi-btn');
+  if (btn) {
+    btn.hidden = state.authController.getUser() === null;
   }
 }
 
@@ -217,6 +243,7 @@ function renderResultForState(state: AdvisorState): void {
     data: adviceData,
     strings: getStrings(state.lang),
     lang: state.lang,
+    meta: state.meta,
     onReplay: () => playAdviceVoice(state, adviceData.advice.voice_script),
     onStop: () => {
       stopSpeaking();
@@ -246,7 +273,8 @@ async function fetchAndRenderAdvice(
   stopSpeaking();
   setLoading(true, s.loadingAdvice);
   try {
-    const response = await postAdvice(payload, fetchFn);
+    const token = await state.authController.getIdToken();
+    const response = await postAdvice(payload, fetchFn, token);
     await waitForVoices(350);
     state.lastAdvice = response;
     renderResultForState(state);
@@ -496,10 +524,89 @@ async function loadMetadata(state: AdvisorState, fetchFn: typeof fetch): Promise
   }
 }
 
+async function loadUserPreferences(state: AdvisorState, fetchFn: typeof fetch): Promise<void> {
+  const token = await state.authController.getIdToken();
+  if (!token) {
+    return;
+  }
+  try {
+    const { profile } = await fetchProfile(token, fetchFn);
+    if (profile.language && profile.language !== state.lang) {
+      state.lang = profile.language;
+      applyStaticLabels(state);
+    }
+    const mandiSelect = document.getElementById('mandi-select') as HTMLSelectElement | null;
+    if (mandiSelect && profile.homeMandi && !mandiSelect.value) {
+      mandiSelect.value = profile.homeMandi;
+    }
+  } catch {
+    // Profile prefill is optional and must never block advice flow
+  }
+}
+
+async function handleSavePreferences(state: AdvisorState, fetchFn: typeof fetch): Promise<void> {
+  const token = await state.authController.getIdToken();
+  if (!token) {
+    return;
+  }
+  const mandiVal = (document.getElementById('mandi-select') as HTMLSelectElement | null)?.value as
+    MandiId | '';
+  const statusEl = document.getElementById('profile-save-status');
+  try {
+    await updateProfile(
+      token,
+      {
+        language: state.lang,
+        ...(mandiVal ? { homeMandi: mandiVal } : {}),
+      },
+      fetchFn,
+    );
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = getStrings(state.lang).defaultMandiSavedMsg;
+    }
+  } catch {
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = getStrings(state.lang).authFailedMsg;
+    }
+  }
+}
+
 /**
- * Boots the Advisor page controller on / with optional injected fetch for tests.
+ * Boots the Advisor page controller on / with optional injected dependencies for tests.
  */
-export async function initAdvisorPage(fetchFn: typeof fetch = fetch): Promise<void> {
+export async function initAdvisorPage(
+  fetchFn: typeof fetch = fetch,
+  options: { sdkLoader?: () => Promise<FirebaseModularSdk> } = {},
+): Promise<void> {
+  let ready = false;
+  const authController = createFirebaseAuthController({
+    fetchFn,
+    ...(options.sdkLoader ? { sdkLoader: options.sdkLoader } : {}),
+    onAuthChanged: () => {
+      if (!ready) {
+        return;
+      }
+      syncHeaderAuthUi({ controller: authController, strings: getStrings(state.lang) });
+      updateSaveProfileButton(state);
+      void loadUserPreferences(state, fetchFn);
+    },
+    onAuthError: (kind) => {
+      if (!ready) {
+        return;
+      }
+      const s = getStrings(state.lang);
+      const msg =
+        kind === 'not-configured'
+          ? s.authNotConfiguredMsg
+          : kind === 'popup-blocked'
+            ? s.authPopupBlockedMsg
+            : s.authFailedMsg;
+      syncHeaderAuthUi({ controller: authController, strings: s, statusMessage: msg });
+    },
+  });
+
   const state: AdvisorState = {
     lang: loadSavedLanguage(),
     meta: null,
@@ -508,10 +615,16 @@ export async function initAdvisorPage(fetchFn: typeof fetch = fetch): Promise<vo
     lastAdvice: null,
     pendingIntent: null,
     recognitionSession: null,
+    authController,
   };
+  ready = true;
 
   applyStaticLabels(state);
   warmupVoices();
+  bindHeaderAuthControls({
+    controller: authController,
+    getStringsFn: () => getStrings(state.lang),
+  });
   showFormSection(state, state.formExpanded);
   if (!isSpeechRecognitionSupported()) {
     setText('mic-status', getStrings(state.lang).voiceUnsupportedMsg);
@@ -537,8 +650,14 @@ export async function initAdvisorPage(fetchFn: typeof fetch = fetch): Promise<vo
       void fetchAndRenderAdvice(state, payload, fetchFn);
     }
   });
+  document.getElementById('save-default-mandi-btn')?.addEventListener('click', () => {
+    void handleSavePreferences(state, fetchFn);
+  });
 
-  await loadMetadata(state, fetchFn);
+  await Promise.all([loadMetadata(state, fetchFn), authController.init()]);
+  syncHeaderAuthUi({ controller: authController, strings: getStrings(state.lang) });
+  updateSaveProfileButton(state);
+  await loadUserPreferences(state, fetchFn);
 }
 
 if (typeof document !== 'undefined' && document.getElementById('advice-form')) {

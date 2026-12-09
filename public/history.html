@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="hi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MandiMitra — मेरी पिछली सलाह</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" id="skip-link" href="#main-content">मुख्य सामग्री पर जाएं</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand-link" href="/">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z"
+            />
+          </svg>
+          <span id="brand-title">मंडी मित्र</span>
+        </a>
+        <nav class="header-nav" aria-label="Primary navigation">
+          <a class="nav-link" id="nav-advisor" href="/">सलाह लें</a>
+          <a class="nav-link" id="nav-history" href="/history" aria-current="page">मेरी सलाह</a>
+          <a class="nav-link" id="nav-about" href="/about">तरीका समझें</a>
+          <button
+            type="button"
+            id="auth-toggle-btn"
+            class="btn btn-outline"
+            aria-expanded="false"
+            aria-controls="auth-panel"
+          >
+            साइन इन
+          </button>
+          <button
+            type="button"
+            id="lang-toggle"
+            class="btn btn-outline"
+            aria-pressed="false"
+            aria-label="भाषा बदलें: अंग्रेज़ी में देखें"
+          >
+            English
+          </button>
+        </nav>
+      </div>
+      <div id="auth-panel" class="container auth-panel" hidden>
+        <p id="auth-user-label" class="auth-user-label"></p>
+        <div class="action-row">
+          <button type="button" id="auth-google-btn" class="btn btn-primary">
+            Google से साइन इन करें
+          </button>
+          <button type="button" id="auth-guest-btn" class="btn btn-secondary">
+            अतिथि के रूप में जारी रखें
+          </button>
+          <button type="button" id="auth-signout-btn" class="btn btn-outline" hidden>
+            साइन आउट
+          </button>
+        </div>
+        <p id="auth-status-note" class="voice-status" aria-live="polite" hidden></p>
+      </div>
+    </header>
+
+    <main id="main-content" class="container main-content">
+      <section class="card">
+        <h1 id="history-title">मेरी पिछली सलाह (History)</h1>
+        <p id="history-lead" class="lead">
+          यहाँ आपकी सुरक्षित की गई मंडी सलाहें सबसे नई से पुरानी क्रम में दिखती हैं।
+        </p>
+
+        <div id="history-auth-prompt" class="disclaimer-box" hidden>
+          <p id="history-signin-text">
+            अपनी सुरक्षित सलाह देखने के लिए Google से साइन इन करें या अतिथि सत्र शुरू करें।
+          </p>
+          <div class="action-row">
+            <button type="button" id="history-google-btn" class="btn btn-primary">
+              Google से साइन इन करें
+            </button>
+            <button type="button" id="history-guest-btn" class="btn btn-secondary">
+              अतिथि के रूप में जारी रखें
+            </button>
+          </div>
+        </div>
+
+        <div id="history-error" class="alert-error" role="alert" hidden></div>
+        <p id="history-empty" class="notice-banner" hidden></p>
+        <div id="history-list" class="history-list" aria-live="polite"></div>
+
+        <div class="action-row">
+          <a id="history-back-btn" class="btn btn-primary" href="/">नई सलाह लें</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <p id="footer-note">मंडी मित्र — छोटे किसानों के लिए खुला, सुलभ निर्णय सहायक।</p>
+      </div>
+    </footer>
+
+    <script type="module" src="/js/history.js"></script>
+  </body>
+</html>
