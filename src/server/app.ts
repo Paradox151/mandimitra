@@ -92,6 +92,9 @@ export function createApp(deps: AppDependencies = {}): Express {
   app.use('/api', notFoundHandler);
 
   const publicDir = path.resolve(process.cwd(), 'public');
+  app.get('/about', (_req, res) => {
+    res.sendFile(path.join(publicDir, 'about.html'));
+  });
   app.use(express.static(publicDir));
   app.use(createErrorHandler(logger));
 

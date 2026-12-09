@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="hi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MandiMitra — तरीका और डेटा जानकारी</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" id="skip-link" href="#main-content">मुख्य सामग्री पर जाएं</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand-link" href="/">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z"
+            />
+          </svg>
+          <span id="brand-title">मंडी मित्र</span>
+        </a>
+        <nav class="header-nav" aria-label="Primary navigation">
+          <a class="nav-link" id="nav-advisor" href="/">सलाह लें</a>
+          <a class="nav-link" id="nav-about" href="/about" aria-current="page">तरीका समझें</a>
+          <button
+            type="button"
+            id="lang-toggle"
+            class="btn btn-outline"
+            aria-pressed="false"
+            aria-label="भाषा बदलें: अंग्रेज़ी में देखें"
+          >
+            English
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content" class="container main-content">
+      <article class="card">
+        <h1 id="about-title">मंडी मित्र कैसे काम करता है</h1>
+        <p id="about-lead" class="lead"></p>
+
+        <section class="result-section">
+          <h2 id="about-challenge-title"></h2>
+          <p id="about-challenge-body"></p>
+        </section>
+
+        <section class="result-section">
+          <h2 id="about-how-title"></h2>
+          <ul id="about-how-list" class="reasons-list"></ul>
+        </section>
+
+        <section class="result-section">
+          <h2 id="about-hybrid-title"></h2>
+          <p id="about-hybrid-body"></p>
+        </section>
+
+        <section class="result-section">
+          <h2 id="about-metrics-title"></h2>
+          <ul id="about-metrics-list" class="reasons-list"></ul>
+        </section>
+
+        <section class="result-section">
+          <h2 id="about-assumptions-title"></h2>
+          <ul id="about-assumptions-list" class="reasons-list"></ul>
+        </section>
+
+        <section class="disclaimer-box">
+          <h2 id="about-limits-title"></h2>
+          <p id="about-limits-body"></p>
+        </section>
+
+        <div class="action-row">
+          <a id="about-back-btn" class="btn btn-primary" href="/">सलाह पृष्ठ पर वापस जाएं</a>
+        </div>
+      </article>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <p id="footer-note">मंडी मित्र — छोटे किसानों के लिए खुला, सुलभ निर्णय सहायक।</p>
+      </div>
+    </footer>
+
+    <script type="module" src="/js/about.js"></script>
+  </body>
+</html>

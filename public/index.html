@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="hi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MandiMitra — मंडी मित्र</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" id="skip-link" href="#main-content">मुख्य सामग्री पर जाएं</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand-link" href="/">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M17 8C8 10 5.9 16.17 3.82 21.34L5.71 22l1-2.3A4.49 4.49 0 0 0 8 20C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z"
+            />
+          </svg>
+          <span id="brand-title">मंडी मित्र</span>
+        </a>
+        <nav class="header-nav" aria-label="Primary navigation">
+          <a class="nav-link" id="nav-advisor" href="/" aria-current="page">सलाह लें</a>
+          <a class="nav-link" id="nav-about" href="/about">तरीका समझें</a>
+          <button
+            type="button"
+            id="lang-toggle"
+            class="btn btn-outline"
+            aria-pressed="false"
+            aria-label="भाषा बदलें: अंग्रेज़ी में देखें"
+          >
+            English
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content" class="container main-content">
+      <section class="card">
+        <h1 id="hero-title">आज बेचें या कुछ दिन रुकें?</h1>
+        <p id="hero-subtitle" class="lead">
+          माइक बटन दबाकर अपनी फसल, मंडी और मात्रा बोलें — या नीचे फॉर्म भरें।
+        </p>
+
+        <div class="voice-panel">
+          <button
+            type="button"
+            id="mic-button"
+            class="mic-button"
+            data-state="idle"
+            aria-describedby="mic-status"
+          >
+            <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"
+              />
+            </svg>
+            <span id="mic-button-label">बोलकर पूछें</span>
+          </button>
+
+          <p id="mic-status" class="mic-status" aria-live="polite">बोलने के लिए तैयार</p>
+          <p id="mic-privacy-note" class="privacy-note">
+            आपकी आवाज़ ब्राउज़र में ही रहती है; केवल लिखा हुआ पाठ सर्वर पर जाता है।
+          </p>
+
+          <div class="examples-box">
+            <strong id="example-label">उदाहरण बोलकर देखें:</strong>
+            <ul class="examples-list">
+              <li id="example-phrase-1">“मेरे पास 20 क्विंटल प्याज़ है दुर्ग में, आज बेचूँ या रुकूँ?”</li>
+              <li id="example-phrase-2">“रायपुर में 15 क्विंटल सोयाबीन है, एक हफ्ता रख सकता हूँ”</li>
+            </ul>
+          </div>
+
+          <div class="transcript-box">
+            <label id="transcript-label" for="transcript-input">सुना गया पाठ (चाहें तो सुधारें)</label>
+            <textarea
+              id="transcript-input"
+              maxlength="300"
+              aria-live="polite"
+              placeholder="यहाँ बोलने के बाद पाठ दिखेगा या आप स्वयं लिख सकते हैं…"
+            ></textarea>
+            <div class="action-row">
+              <button type="button" id="submit-transcript-btn" class="btn btn-primary">
+                लिखे पाठ से सलाह पाएं
+              </button>
+              <button
+                type="button"
+                id="toggle-form-btn"
+                class="btn btn-secondary"
+                aria-expanded="false"
+                aria-controls="manual-form-section"
+              >
+                फॉर्म से भरें
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="global-error" class="alert-error" role="alert" hidden></div>
+      <div id="clarification-box" class="card" aria-live="polite" hidden></div>
+
+      <section id="manual-form-section" class="card" hidden>
+        <h2 id="form-title">अपनी उपज की जानकारी भरें</h2>
+        <form id="advice-form" novalidate>
+          <div class="field-group">
+            <label id="crop-label" for="crop-select">फसल चुनें</label>
+            <select id="crop-select" name="crop" aria-describedby="crop-error" required></select>
+            <p id="crop-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <div class="field-group">
+            <label id="mandi-label" for="mandi-select">मंडी चुनें</label>
+            <select id="mandi-select" name="mandi" aria-describedby="mandi-error" required></select>
+            <p id="mandi-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <div class="field-group">
+            <label id="quantity-label" for="quantity-input">मात्रा (क्विंटल में, 1 से 1000)</label>
+            <input
+              id="quantity-input"
+              name="quantity_quintals"
+              type="number"
+              min="1"
+              max="1000"
+              step="1"
+              value="20"
+              aria-describedby="quantity-hint quantity-error"
+              required
+            />
+            <span id="quantity-hint" class="field-hint">1 क्विंटल = 100 किलो</span>
+            <p id="quantity-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <div class="field-group">
+            <label id="storage-label" for="storage-select">आप कितने दिन सुरक्षित रख सकते हैं?</label>
+            <select
+              id="storage-select"
+              name="storage"
+              aria-describedby="storage-error"
+              required
+            ></select>
+            <p id="storage-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <button type="submit" id="submit-advice-btn" class="btn btn-primary">सलाह देखें</button>
+        </form>
+      </section>
+
+      <div id="loading-status" class="loading-banner" aria-live="polite" hidden></div>
+      <section
+        id="advice-result"
+        class="result-region"
+        aria-live="polite"
+        aria-busy="false"
+      ></section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <p id="footer-note">मंडी मित्र — छोटे किसानों के लिए खुला, सुलभ निर्णय सहायक।</p>
+      </div>
+    </footer>
+
+    <script type="module" src="/js/advisor.js"></script>
+  </body>
+</html>
