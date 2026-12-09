@@ -32,7 +32,7 @@ function checkVerdictConsistency(advice: AdviceOutput, reasons: string[]): void 
   }
 }
 
-function checkBoundsAndEconomics(
+function checkStorageAndWindowBounds(
   advice: AdviceOutput,
   signals: AnalyticsSignals,
   inputs: AdviceRequestInputs,
@@ -50,7 +50,15 @@ function checkBoundsAndEconomics(
   if (advice.hold_days > signals.storageMaxDays) {
     reasons.push('hold_days exceeds farmer storageMaxDays');
   }
+}
 
+function checkBoundsAndEconomics(
+  advice: AdviceOutput,
+  signals: AnalyticsSignals,
+  inputs: AdviceRequestInputs,
+  reasons: string[],
+): void {
+  checkStorageAndWindowBounds(advice, signals, inputs, reasons);
   const cropConfig = CROPS[inputs.crop];
   const saleValue = signals.currentPricePerQuintal * inputs.quantityQuintals;
   if (advice.verdict === 'HOLD') {

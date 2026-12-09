@@ -79,12 +79,13 @@ function toSessionUser(user: FirebaseSdkUser): AuthSessionUser {
 
 function setSessionHint(active: boolean): void {
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      if (active) {
-        sessionStorage.setItem(SESSION_HINT_KEY, '1');
-      } else {
-        sessionStorage.removeItem(SESSION_HINT_KEY);
-      }
+    if (typeof sessionStorage === 'undefined') {
+      return;
+    }
+    if (active) {
+      sessionStorage.setItem(SESSION_HINT_KEY, '1');
+    } else {
+      sessionStorage.removeItem(SESSION_HINT_KEY);
     }
   } catch {
     // Ignore storage errors in restricted contexts
@@ -103,12 +104,59 @@ function hasSessionHint(): boolean {
 
 function mapAuthErrorCode(err: unknown): 'popup-blocked' | 'failed' {
   if (err !== null && typeof err === 'object' && 'code' in err) {
-    const code = String((err as { code: unknown }).code);
+    const code = String(err.code);
     if (code.includes('popup-blocked') || code.includes('popup-closed-by-user')) {
       return 'popup-blocked';
     }
   }
   return 'failed';
+}
+
+interface InternalAuthState {
+  config: FirebaseConfigResponse | null;
+  sdk: FirebaseModularSdk | null;
+  authInstance: unknown;
+  currentSdkUser: FirebaseSdkUser | null;
+}
+
+async function ensureConfigLoaded(
+  state: InternalAuthState,
+  fetchFn: typeof fetch,
+): Promise<boolean> {
+  if (!state.config) {
+    try {
+      state.config = await fetchFirebaseConfig(fetchFn);
+    } catch {
+      state.config = { firebaseConfigured: false, firebase: null };
+    }
+  }
+  return Boolean(state.config.firebaseConfigured && state.config.firebase);
+}
+
+async function ensureSdkInitialized(params: {
+  state: InternalAuthState;
+  fetchFn: typeof fetch;
+  loadSdk: () => Promise<FirebaseModularSdk>;
+  onAuthChanged?: (user: AuthSessionUser | null) => void;
+  onAuthError?: (kind: 'not-configured' | 'popup-blocked' | 'failed') => void;
+}): Promise<boolean> {
+  const { state, fetchFn, loadSdk, onAuthChanged, onAuthError } = params;
+  const ok = await ensureConfigLoaded(state, fetchFn);
+  if (!ok || !state.config?.firebase) {
+    onAuthError?.('not-configured');
+    return false;
+  }
+  if (!state.sdk) {
+    state.sdk = await loadSdk();
+    const app = state.sdk.initializeApp(state.config.firebase);
+    state.authInstance = state.sdk.getAuth(app);
+    state.sdk.onAuthStateChanged(state.authInstance, (user) => {
+      state.currentSdkUser = user;
+      setSessionHint(user !== null);
+      onAuthChanged?.(user ? toSessionUser(user) : null);
+    });
+  }
+  return true;
 }
 
 /**
@@ -122,132 +170,73 @@ export function createFirebaseAuthController(options: {
 }): FirebaseAuthController {
   const fetchFn = options.fetchFn ?? fetch;
   const loadSdk = options.sdkLoader ?? defaultSdkLoader;
-  let config: FirebaseConfigResponse | null = null;
-  let sdk: FirebaseModularSdk | null = null;
-  let authInstance: unknown = null;
-  let currentSdkUser: FirebaseSdkUser | null = null;
-
-  async function loadPublicConfig(): Promise<boolean> {
-    if (!config) {
-      try {
-        config = await fetchFirebaseConfig(fetchFn);
-      } catch {
-        config = { firebaseConfigured: false, firebase: null };
-      }
-    }
-    return Boolean(config.firebaseConfigured && config.firebase);
-  }
-
-  async function ensureSdkReady(): Promise<boolean> {
-    const ok = await loadPublicConfig();
-    if (!ok || !config?.firebase) {
-      options.onAuthError?.('not-configured');
-      return false;
-    }
-    if (!sdk) {
-      sdk = await loadSdk();
-      const app = sdk.initializeApp(config.firebase);
-      authInstance = sdk.getAuth(app);
-      sdk.onAuthStateChanged(authInstance, (user) => {
-        currentSdkUser = user;
-        setSessionHint(user !== null);
-        options.onAuthChanged?.(user ? toSessionUser(user) : null);
-      });
-    }
-    return true;
-  }
+  const state: InternalAuthState = {
+    config: null,
+    sdk: null,
+    authInstance: null,
+    currentSdkUser: null,
+  };
+  const ensureReady = (): Promise<boolean> =>
+    ensureSdkInitialized({
+      state,
+      fetchFn,
+      loadSdk,
+      ...(options.onAuthChanged ? { onAuthChanged: options.onAuthChanged } : {}),
+      ...(options.onAuthError ? { onAuthError: options.onAuthError } : {}),
+    });
 
   return {
     async init(): Promise<void> {
-      if (!hasSessionHint()) {
-        return;
-      }
-      if (await loadPublicConfig()) {
-        await ensureSdkReady();
+      if (hasSessionHint() && (await ensureConfigLoaded(state, fetchFn))) {
+        await ensureReady();
       }
     },
-
-    async loadConfig(): Promise<boolean> {
-      return loadPublicConfig();
-    },
-
-    isConfigChecked(): boolean {
-      return config !== null;
-    },
-
-    isConfigured(): boolean {
-      return Boolean(config?.firebaseConfigured && config.firebase);
-    },
-
-    getUser(): AuthSessionUser | null {
-      return currentSdkUser ? toSessionUser(currentSdkUser) : null;
-    },
-
+    loadConfig: () => ensureConfigLoaded(state, fetchFn),
+    isConfigChecked: () => state.config !== null,
+    isConfigured: () => Boolean(state.config?.firebaseConfigured && state.config.firebase),
+    getUser: () => (state.currentSdkUser ? toSessionUser(state.currentSdkUser) : null),
     async getIdToken(): Promise<string | null> {
-      if (!currentSdkUser) {
-        return null;
-      }
       try {
-        return await currentSdkUser.getIdToken();
+        return state.currentSdkUser ? await state.currentSdkUser.getIdToken() : null;
       } catch {
         return null;
       }
     },
-
     async signInGoogle(): Promise<void> {
       try {
-        const ready = await ensureSdkReady();
-        if (!ready || !sdk || !authInstance) {
-          return;
+        if ((await ensureReady()) && state.sdk && state.authInstance) {
+          await state.sdk.signInWithPopup(state.authInstance, state.sdk.createGoogleProvider());
         }
-        await sdk.signInWithPopup(authInstance, sdk.createGoogleProvider());
       } catch (err) {
         options.onAuthError?.(mapAuthErrorCode(err));
       }
     },
-
     async signInGuest(): Promise<void> {
       try {
-        const ready = await ensureSdkReady();
-        if (!ready || !sdk || !authInstance) {
-          return;
+        if ((await ensureReady()) && state.sdk && state.authInstance) {
+          await state.sdk.signInAnonymously(state.authInstance);
         }
-        await sdk.signInAnonymously(authInstance);
       } catch {
         options.onAuthError?.('failed');
       }
     },
-
     async signOut(): Promise<void> {
-      if (!sdk || !authInstance) {
-        currentSdkUser = null;
-        setSessionHint(false);
-        options.onAuthChanged?.(null);
+      if (state.sdk && state.authInstance) {
+        await state.sdk.signOut(state.authInstance);
         return;
       }
-      await sdk.signOut(authInstance);
+      state.currentSdkUser = null;
+      setSessionHint(false);
+      options.onAuthChanged?.(null);
     },
   };
 }
 
-/**
- * Synchronizes the shared header sign-in controls and panel with auth state and language.
- */
-export function syncHeaderAuthUi(params: {
-  controller: FirebaseAuthController;
-  strings: UiStrings;
-  statusMessage?: string | null;
-}): void {
-  const { controller, strings, statusMessage } = params;
-  const user = controller.getUser();
+function updateAuthButtonVisibility(user: AuthSessionUser | null, strings: UiStrings): void {
   const toggleBtn = document.getElementById('auth-toggle-btn');
-  const panel = document.getElementById('auth-panel');
-  const userLabel = document.getElementById('auth-user-label');
-  const googleBtn = document.getElementById('auth-google-btn') as HTMLButtonElement | null;
-  const guestBtn = document.getElementById('auth-guest-btn') as HTMLButtonElement | null;
-  const signOutBtn = document.getElementById('auth-signout-btn') as HTMLButtonElement | null;
-  const noteEl = document.getElementById('auth-status-note');
-
+  const googleBtn = document.getElementById('auth-google-btn');
+  const guestBtn = document.getElementById('auth-guest-btn');
+  const signOutBtn = document.getElementById('auth-signout-btn');
   if (toggleBtn) {
     toggleBtn.textContent = user ? (user.displayName ?? strings.authGuestLabel) : strings.signInBtn;
   }
@@ -263,29 +252,38 @@ export function syncHeaderAuthUi(params: {
     signOutBtn.textContent = strings.signOutBtn;
     signOutBtn.hidden = user === null;
   }
+}
+
+/**
+ * Synchronizes the shared header sign-in controls and panel with auth state and language.
+ */
+export function syncHeaderAuthUi(params: {
+  controller: FirebaseAuthController;
+  strings: UiStrings;
+  statusMessage?: string | null;
+}): void {
+  const { controller, strings, statusMessage } = params;
+  const user = controller.getUser();
+  updateAuthButtonVisibility(user, strings);
+
+  const userLabel = document.getElementById('auth-user-label');
   if (userLabel) {
     userLabel.textContent = user
       ? `${strings.authSignedInAs} ${user.displayName ?? user.email ?? strings.authGuestLabel}`
       : strings.authNoLoginRequiredNote;
   }
-  if (noteEl) {
-    if (statusMessage) {
-      noteEl.hidden = false;
-      noteEl.textContent = statusMessage;
-    } else if (
-      panel &&
-      !panel.hidden &&
-      controller.isConfigChecked() &&
-      !controller.isConfigured() &&
-      !user
-    ) {
-      noteEl.hidden = false;
-      noteEl.textContent = strings.authNotConfiguredMsg;
-    } else {
-      noteEl.hidden = true;
-      noteEl.textContent = '';
-    }
+  const panel = document.getElementById('auth-panel');
+  const noteEl = document.getElementById('auth-status-note');
+  if (!noteEl) {
+    return;
   }
+  const showUnconfigured = Boolean(
+    panel && !panel.hidden && controller.isConfigChecked() && !controller.isConfigured() && !user,
+  );
+  const effectiveMessage =
+    statusMessage ?? (showUnconfigured ? strings.authNotConfiguredMsg : null);
+  noteEl.hidden = effectiveMessage === null;
+  noteEl.textContent = effectiveMessage ?? '';
 }
 
 /**
@@ -298,9 +296,6 @@ export function bindHeaderAuthControls(params: {
   const { controller, getStringsFn } = params;
   const toggleBtn = document.getElementById('auth-toggle-btn');
   const panel = document.getElementById('auth-panel');
-  const googleBtn = document.getElementById('auth-google-btn');
-  const guestBtn = document.getElementById('auth-guest-btn');
-  const signOutBtn = document.getElementById('auth-signout-btn');
 
   toggleBtn?.addEventListener('click', () => {
     if (!panel) {
@@ -315,13 +310,13 @@ export function bindHeaderAuthControls(params: {
       });
     }
   });
-  googleBtn?.addEventListener('click', () => {
-    void controller.signInGoogle();
-  });
-  guestBtn?.addEventListener('click', () => {
-    void controller.signInGuest();
-  });
-  signOutBtn?.addEventListener('click', () => {
-    void controller.signOut();
-  });
+  document
+    .getElementById('auth-google-btn')
+    ?.addEventListener('click', () => void controller.signInGoogle());
+  document
+    .getElementById('auth-guest-btn')
+    ?.addEventListener('click', () => void controller.signInGuest());
+  document
+    .getElementById('auth-signout-btn')
+    ?.addEventListener('click', () => void controller.signOut());
 }

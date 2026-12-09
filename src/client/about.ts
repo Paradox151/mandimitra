@@ -5,14 +5,8 @@ import {
   type FirebaseAuthController,
   type FirebaseModularSdk,
 } from './firebase.js';
-import { applyLanguage, getStrings, loadSavedLanguage, type LanguageCode } from './i18n/index.js';
-
-function setText(id: string, text: string): void {
-  const node = document.getElementById(id);
-  if (node) {
-    node.textContent = text;
-  }
-}
+import { getStrings, loadSavedLanguage, type LanguageCode } from './i18n/index.js';
+import { applySharedChromeStrings, setText } from './uiHelpers.js';
 
 function renderList(id: string, items: readonly string[]): void {
   const list = document.getElementById(id);
@@ -29,19 +23,7 @@ function renderList(id: string, items: readonly string[]): void {
 
 function renderAboutLanguage(lang: LanguageCode, authController?: FirebaseAuthController): void {
   const s = getStrings(lang);
-  applyLanguage(lang);
-  setText('skip-link', s.skipToContent);
-  setText('brand-title', s.appName);
-  setText('nav-advisor', s.navAdvisor);
-  setText('nav-history', s.navHistory);
-  setText('nav-about', s.navAbout);
-  const langBtn = document.getElementById('lang-toggle');
-  if (langBtn) {
-    langBtn.textContent = s.langToggleLabel;
-    langBtn.setAttribute('aria-label', s.langToggleAria);
-    langBtn.setAttribute('aria-pressed', String(lang === 'en'));
-  }
-
+  applySharedChromeStrings(lang, s);
   setText('about-title', s.aboutTitle);
   setText('about-lead', s.aboutLead);
   setText('about-challenge-title', s.aboutChallengeTitle);
@@ -57,7 +39,6 @@ function renderAboutLanguage(lang: LanguageCode, authController?: FirebaseAuthCo
   setText('about-limits-title', s.aboutLimitsTitle);
   setText('about-limits-body', s.aboutLimitsBody);
   setText('about-back-btn', s.aboutBackBtn);
-  setText('footer-note', s.footerNote);
 
   if (authController) {
     syncHeaderAuthUi({ controller: authController, strings: s });

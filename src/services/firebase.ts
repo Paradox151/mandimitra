@@ -4,6 +4,7 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import type { Env } from '../server/env.js';
 import type { Logger } from '../server/logger.js';
 import { AppError } from '../server/middleware/errorHandler.js';
+import { withPromiseTimeout } from './asyncUtils.js';
 
 /**
  * Verified identity extracted from a Firebase ID token.
@@ -106,14 +107,12 @@ function resolveOrCreateAdminApp(env: Env): App {
 function buildFirebaseAuthVerifier(auth: Auth, logger?: Logger): AuthVerifier {
   return {
     async verifyIdToken(idToken: string): Promise<AuthenticatedUser> {
-      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const timeoutPromise = new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error('Firebase token verification timed out'));
-          }, VERIFY_TIMEOUT_MS);
-        });
-        const decoded = await Promise.race([auth.verifyIdToken(idToken, true), timeoutPromise]);
+        const decoded = await withPromiseTimeout(
+          auth.verifyIdToken(idToken, true),
+          VERIFY_TIMEOUT_MS,
+          'Firebase token verification timed out',
+        );
         const provider = decoded.firebase?.sign_in_provider;
         const name = typeof decoded['name'] === 'string' ? decoded['name'] : undefined;
         return {
@@ -127,10 +126,6 @@ function buildFirebaseAuthVerifier(auth: Auth, logger?: Logger): AuthVerifier {
           reason: err instanceof Error ? err.message : 'unknown_error',
         });
         throw new AppError(401, 'UNAUTHORIZED', 'Invalid or expired authentication token');
-      } finally {
-        if (timer !== undefined) {
-          clearTimeout(timer);
-        }
       }
     },
   };

@@ -60,15 +60,20 @@ function createLazyCsvPriceRepository(env: Env, logger: Logger): PriceRepository
   };
 }
 
-/**
- * Constructs and configures the Express application without binding a network port.
- */
-export function createApp(deps: AppDependencies = {}): Express {
+interface ResolvedAppServices {
+  env: Env;
+  logger: Logger;
+  priceRepo: PriceRepository;
+  weatherService: WeatherService;
+  aiClient: AiClient;
+  authVerifier: AuthVerifier | null;
+  historyRepo: HistoryRepository | null;
+  adviceCache: AdviceCache<AdviceApiResponse>;
+}
+
+function resolveAppServices(deps: AppDependencies): ResolvedAppServices {
   const env = deps.env ?? getEnv();
   const logger = deps.logger ?? createLogger({ level: env.LOG_LEVEL });
-  const priceRepo = deps.priceRepo ?? createLazyCsvPriceRepository(env, logger);
-  const weatherService = deps.weatherService ?? createOpenMeteoWeatherService({ logger });
-  const aiClient = deps.aiClient ?? createAiClient({ env, logger });
   const firebaseDefaults =
     deps.authVerifier === undefined || deps.historyRepo === undefined
       ? createFirebaseServices(env, logger)
@@ -81,41 +86,70 @@ export function createApp(deps: AppDependencies = {}): Express {
       : firebaseDefaults.firestore
         ? createFirestoreHistoryRepository(firebaseDefaults.firestore, logger)
         : null;
-  const adviceCache =
-    deps.adviceCache ?? new AdviceCache<AdviceApiResponse>(deps.nowFn ? { nowFn: deps.nowFn } : {});
+  return {
+    env,
+    logger,
+    priceRepo: deps.priceRepo ?? createLazyCsvPriceRepository(env, logger),
+    weatherService: deps.weatherService ?? createOpenMeteoWeatherService({ logger }),
+    aiClient: deps.aiClient ?? createAiClient({ env, logger }),
+    authVerifier,
+    historyRepo,
+    adviceCache:
+      deps.adviceCache ??
+      new AdviceCache<AdviceApiResponse>(deps.nowFn ? { nowFn: deps.nowFn } : {}),
+  };
+}
+
+function mountApiRoutes(app: Express, services: ResolvedAppServices, deps: AppDependencies): void {
   const aiLimiter = createAiRateLimiter(deps.aiRateLimitMax ?? 10);
+  app.use('/api', createApiRateLimiter(deps.apiRateLimitMax ?? 30));
+  app.use('/api/health', createHealthRouter(services.env));
+  app.use('/api/config', createConfigRouter(services.env));
+  app.use('/api/meta', createMetaRouter());
+  app.use('/api/intent', aiLimiter, createIntentRouter(services.aiClient));
+  app.use(
+    '/api/advice',
+    aiLimiter,
+    createOptionalAuth(services.authVerifier, services.logger),
+    createAdviceRouter({
+      priceRepo: services.priceRepo,
+      weatherService: services.weatherService,
+      aiClient: services.aiClient,
+      adviceCache: services.adviceCache,
+      historyRepo: services.historyRepo,
+      logger: services.logger,
+      ...(deps.nowFn ? { nowFn: deps.nowFn } : {}),
+    }),
+  );
+  app.use(
+    '/api/history',
+    createRequireAuth(services.authVerifier),
+    createHistoryRouter({ historyRepo: services.historyRepo }),
+  );
+  app.use(
+    '/api/profile',
+    createRequireAuth(services.authVerifier),
+    createProfileRouter({ historyRepo: services.historyRepo }),
+  );
+  app.use('/api', notFoundHandler);
+}
+
+/**
+ * Constructs and configures the Express application without binding a network port.
+ */
+export function createApp(deps: AppDependencies = {}): Express {
+  const services = resolveAppServices(deps);
   const app = express();
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(createSecurityHeadersMiddleware());
   app.use(compression());
-  app.use(createCorsMiddleware(env));
+  app.use(createCorsMiddleware(services.env));
   app.use(express.json({ limit: '10kb' }));
-  app.use(createRequestLogger(logger));
-  app.use('/api', createApiRateLimiter(deps.apiRateLimitMax ?? 30));
+  app.use(createRequestLogger(services.logger));
 
-  app.use('/api/health', createHealthRouter(env));
-  app.use('/api/config', createConfigRouter(env));
-  app.use('/api/meta', createMetaRouter());
-  app.use('/api/intent', aiLimiter, createIntentRouter(aiClient));
-  app.use(
-    '/api/advice',
-    aiLimiter,
-    createOptionalAuth(authVerifier, logger),
-    createAdviceRouter({
-      priceRepo,
-      weatherService,
-      aiClient,
-      adviceCache,
-      historyRepo,
-      logger,
-      ...(deps.nowFn ? { nowFn: deps.nowFn } : {}),
-    }),
-  );
-  app.use('/api/history', createRequireAuth(authVerifier), createHistoryRouter({ historyRepo }));
-  app.use('/api/profile', createRequireAuth(authVerifier), createProfileRouter({ historyRepo }));
-  app.use('/api', notFoundHandler);
+  mountApiRoutes(app, services, deps);
 
   const publicDir = path.resolve(process.cwd(), 'public');
   app.get('/about', (_req, res) => {
@@ -125,7 +159,7 @@ export function createApp(deps: AppDependencies = {}): Express {
     res.sendFile(path.join(publicDir, 'history.html'));
   });
   app.use(express.static(publicDir));
-  app.use(createErrorHandler(logger));
+  app.use(createErrorHandler(services.logger));
 
   return app;
 }

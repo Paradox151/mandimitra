@@ -1,6 +1,7 @@
 import { MANDIS, type MandiId } from '../analytics/cropConfig.js';
 import type { DailyWeatherPoint } from '../analytics/types.js';
 import type { Logger } from '../server/logger.js';
+import { withPromiseTimeout } from './asyncUtils.js';
 
 /**
  * Result returned by WeatherService implementations.
@@ -144,6 +145,23 @@ function buildOpenMeteoUrl(mandi: MandiId): string {
   return url.toString();
 }
 
+async function parseWeatherHttpResponse(
+  response: Response,
+  mandi: MandiId,
+  logger?: Logger,
+): Promise<DailyWeatherPoint[] | null> {
+  if (!response.ok) {
+    logger?.warn('weather_fetch_non_ok', { mandi, status: response.status });
+    return null;
+  }
+  const rawJson = (await response.json()) as unknown;
+  const parsed = parseDailyArray(rawJson);
+  if (!parsed) {
+    logger?.warn('weather_payload_invalid', { mandi });
+  }
+  return parsed;
+}
+
 async function fetchRemoteForecast(params: {
   mandi: MandiId;
   fetchImpl: typeof fetch;
@@ -151,41 +169,20 @@ async function fetchRemoteForecast(params: {
   logger?: Logger;
 }): Promise<DailyWeatherPoint[] | null> {
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error(`Weather API timed out after ${params.timeoutMs}ms`));
-    }, params.timeoutMs);
-  });
   try {
-    const response = await Promise.race([
+    const response = await withPromiseTimeout(
       params.fetchImpl(buildOpenMeteoUrl(params.mandi), { signal: controller.signal }),
-      timeoutPromise,
-    ]);
-    if (!response.ok) {
-      params.logger?.warn('weather_fetch_non_ok', {
-        mandi: params.mandi,
-        status: response.status,
-      });
-      return null;
-    }
-    const rawJson = (await response.json()) as unknown;
-    const parsed = parseDailyArray(rawJson);
-    if (!parsed) {
-      params.logger?.warn('weather_payload_invalid', { mandi: params.mandi });
-    }
-    return parsed;
+      params.timeoutMs,
+      `Weather API timed out after ${params.timeoutMs}ms`,
+    );
+    return await parseWeatherHttpResponse(response, params.mandi, params.logger);
   } catch (err) {
+    controller.abort();
     params.logger?.warn('weather_fetch_error', {
       mandi: params.mandi,
       reason: err instanceof Error ? err.message : 'unknown_error',
     });
     return null;
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
   }
 }
 

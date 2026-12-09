@@ -8,6 +8,28 @@ import type {
   Verdict,
 } from './types.js';
 
+function buildPartialDecision(signals: AnalyticsSignals): {
+  verdict: Verdict;
+  holdDays: number;
+  sellFractionNow: number;
+  expectedNetGainInr: number;
+} {
+  const partialDays = Math.max(
+    1,
+    Math.min(signals.storageMaxDays, signals.bestUnconstrainedHold.holdDays),
+  );
+  const partialGain =
+    signals.recommendedHold.netGainInr > 0
+      ? Math.round(signals.recommendedHold.netGainInr * 0.5)
+      : 0;
+  return {
+    verdict: 'SELL_PARTIALLY',
+    holdDays: partialDays,
+    sellFractionNow: 0.5,
+    expectedNetGainInr: partialGain,
+  };
+}
+
 function determineVerdict(
   signals: AnalyticsSignals,
   inputs: AdviceRequestInputs,
@@ -38,20 +60,7 @@ function determineVerdict(
     };
   }
 
-  const partialDays = Math.max(
-    1,
-    Math.min(signals.storageMaxDays, signals.bestUnconstrainedHold.holdDays),
-  );
-  const partialGain =
-    signals.recommendedHold.netGainInr > 0
-      ? Math.round(signals.recommendedHold.netGainInr * 0.5)
-      : 0;
-  return {
-    verdict: 'SELL_PARTIALLY',
-    holdDays: partialDays,
-    sellFractionNow: 0.5,
-    expectedNetGainInr: partialGain,
-  };
+  return buildPartialDecision(signals);
 }
 
 function buildConfidence(signals: AnalyticsSignals): {
@@ -189,6 +198,28 @@ function buildVoiceScript(
   return `Hold your ${cropName} for ${holdDays} days. You could gain about ${absGain} rupees because ${reasonEn}.`;
 }
 
+function buildSummaryOneLine(
+  language: 'hi' | 'en',
+  verdict: Verdict,
+  holdDays: number,
+  expectedNetGainInr: number,
+): string {
+  if (language === 'hi') {
+    return verdict === 'SELL_NOW'
+      ? 'आज बेचना बेहतर रहेगा।'
+      : `${holdDays} दिन रुकने से लगभग ₹${expectedNetGainInr} अधिक मिल सकते हैं।`;
+  }
+  return verdict === 'SELL_NOW'
+    ? 'Selling today is recommended.'
+    : `Hold ${holdDays} days for an estimated Rs ${expectedNetGainInr} net gain.`;
+}
+
+function buildSellingWindow(holdDays: number): { start_in_days: number; end_in_days: number } {
+  return holdDays === 0
+    ? { start_in_days: 0, end_in_days: 0 }
+    : { start_in_days: Math.max(1, holdDays - 1), end_in_days: Math.min(30, holdDays + 1) };
+}
+
 /**
  * Deterministic fallback decision engine returning the exact Gemini AdviceOutput schema.
  */
@@ -198,26 +229,16 @@ export function ruleBasedAdvice(
 ): AdviceOutput {
   const decision = determineVerdict(signals, inputs);
   const { confidence, score } = buildConfidence(signals);
-  const risks = buildRisks(signals, inputs);
-  const reasoning = buildReasoning(
-    signals,
-    inputs,
-    decision.verdict,
-    decision.holdDays,
-    decision.expectedNetGainInr,
-  );
   const targetDay =
     signals.forecast.find((f) => f.day === decision.holdDays) ?? signals.forecast[0];
   const low = targetDay ? targetDay.lowPrice : signals.currentPricePerQuintal;
   const high = targetDay ? targetDay.highPrice : signals.currentPricePerQuintal;
-  const isHi = inputs.language === 'hi';
-  const summary = isHi
-    ? decision.verdict === 'SELL_NOW'
-      ? 'आज बेचना बेहतर रहेगा।'
-      : `${decision.holdDays} दिन रुकने से लगभग ₹${decision.expectedNetGainInr} अधिक मिल सकते हैं।`
-    : decision.verdict === 'SELL_NOW'
-      ? 'Selling today is recommended.'
-      : `Hold ${decision.holdDays} days for an estimated Rs ${decision.expectedNetGainInr} net gain.`;
+  const summary = buildSummaryOneLine(
+    inputs.language,
+    decision.verdict,
+    decision.holdDays,
+    decision.expectedNetGainInr,
+  );
 
   return {
     verdict: decision.verdict,
@@ -225,20 +246,17 @@ export function ruleBasedAdvice(
     sell_fraction_now: decision.sellFractionNow,
     confidence,
     confidence_score: score,
-    expected_price_range_per_quintal: {
-      low: Math.min(low, high),
-      high: Math.max(low, high),
-    },
+    expected_price_range_per_quintal: { low: Math.min(low, high), high: Math.max(low, high) },
     expected_net_gain_inr: decision.expectedNetGainInr,
-    reasoning,
-    risks,
-    best_selling_window:
-      decision.holdDays === 0
-        ? { start_in_days: 0, end_in_days: 0 }
-        : {
-            start_in_days: Math.max(1, decision.holdDays - 1),
-            end_in_days: Math.min(30, decision.holdDays + 1),
-          },
+    reasoning: buildReasoning(
+      signals,
+      inputs,
+      decision.verdict,
+      decision.holdDays,
+      decision.expectedNetGainInr,
+    ),
+    risks: buildRisks(signals, inputs),
+    best_selling_window: buildSellingWindow(decision.holdDays),
     summary_one_line: summary.slice(0, 118),
     voice_script: buildVoiceScript(
       inputs,

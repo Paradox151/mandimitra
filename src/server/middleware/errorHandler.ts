@@ -33,9 +33,13 @@ export const notFoundHandler: RequestHandler = (_req, res) => {
 };
 
 function getHttpErrorStatus(err: unknown): number | undefined {
-  if (err !== null && typeof err === 'object' && 'status' in err) {
-    const status = (err as { status: unknown }).status;
-    return typeof status === 'number' ? status : undefined;
+  if (
+    err !== null &&
+    typeof err === 'object' &&
+    'status' in err &&
+    typeof err.status === 'number'
+  ) {
+    return err.status;
   }
   return undefined;
 }

@@ -23,16 +23,17 @@ function emptyWeatherRisk(): WeatherRiskResult {
   };
 }
 
-/**
- * Evaluates agronomic spoilage and supply disruption risk from a multi-day weather forecast.
- */
-export function weatherRisk(
+function scoreWeatherHazards(
   forecast: readonly DailyWeatherPoint[],
   crop: CropId,
-): WeatherRiskResult {
-  if (forecast.length === 0) {
-    return emptyWeatherRisk();
-  }
+): {
+  flags: WeatherRiskFlag[];
+  score: number;
+  heavyRainDays: number;
+  heatWaveDays: number;
+  highHumidityDays: number;
+  supplyDisruption: boolean;
+} {
   const heavyRainDays = forecast.filter((day) => day.precipitationSumMm > 20).length;
   const heatWaveDays = forecast.filter((day) => day.tempMaxC > 40).length;
   const highHumidityDays = forecast.filter((day) => day.humidityMeanPercent > 80).length;
@@ -52,20 +53,33 @@ export function weatherRisk(
     flags.push('HIGH_HUMIDITY_FUNGAL');
     score += CROPS[crop].perishable ? 25 : 20;
   }
+  return { flags, score, heavyRainDays, heatWaveDays, highHumidityDays, supplyDisruption };
+}
 
-  const clampedScore = Math.min(100, Math.max(0, Math.round(score)));
+/**
+ * Evaluates agronomic spoilage and supply disruption risk from a multi-day weather forecast.
+ */
+export function weatherRisk(
+  forecast: readonly DailyWeatherPoint[],
+  crop: CropId,
+): WeatherRiskResult {
+  if (forecast.length === 0) {
+    return emptyWeatherRisk();
+  }
+  const hazards = scoreWeatherHazards(forecast, crop);
+  const clampedScore = Math.min(100, Math.max(0, Math.round(hazards.score)));
   const spoilageAlert =
     clampedScore >= 55 ||
-    flags.includes('HEAT_WAVE_SPOILAGE') ||
-    (CROPS[crop].perishable && flags.includes('RAIN_STORAGE_SPOILAGE'));
+    hazards.flags.includes('HEAT_WAVE_SPOILAGE') ||
+    (CROPS[crop].perishable && hazards.flags.includes('RAIN_STORAGE_SPOILAGE'));
 
   return {
     score: clampedScore,
-    flags,
-    heavyRainDays,
-    heatWaveDays,
-    highHumidityDays,
-    supplyDisruption,
+    flags: hazards.flags,
+    heavyRainDays: hazards.heavyRainDays,
+    heatWaveDays: hazards.heatWaveDays,
+    highHumidityDays: hazards.highHumidityDays,
+    supplyDisruption: hazards.supplyDisruption,
     spoilageAlert,
   };
 }

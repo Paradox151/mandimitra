@@ -2,29 +2,9 @@ import { renderPriceChart } from './chart.js';
 import type { LanguageCode, UiStrings } from './i18n/types.js';
 import { shareOrDownloadAdviceCard } from './shareCard.js';
 import type { AdviceResponse, MetaResponse } from './types.js';
+import { createDomEl as el, formatInr, getVerdictPresentation } from './uiHelpers.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
-}
-
-function formatInr(amount: number, lang: LanguageCode): string {
-  const locale = lang === 'hi' ? 'en-IN' : 'en-IN';
-  const sign = amount < 0 ? '-' : '';
-  return `${sign}₹${Math.abs(Math.round(amount)).toLocaleString(locale)}`;
-}
 
 function buildVerdictIcon(verdict: AdviceResponse['advice']['verdict']): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -45,42 +25,11 @@ function buildVerdictIcon(verdict: AdviceResponse['advice']['verdict']): SVGSVGE
   return svg;
 }
 
-function buildVerdictBanner(
-  data: AdviceResponse,
+function buildVoicePlaybackControls(
   strings: UiStrings,
   onReplay: () => void,
   onStop: () => void,
-): HTMLElement {
-  const { verdict, hold_days, sell_fraction_now, summary_one_line } = data.advice;
-  const toneClass =
-    verdict === 'HOLD'
-      ? 'verdict-hold'
-      : verdict === 'SELL_NOW'
-        ? 'verdict-sell'
-        : 'verdict-partial';
-  const label =
-    verdict === 'HOLD'
-      ? strings.verdictHold
-      : verdict === 'SELL_NOW'
-        ? strings.verdictSellNow
-        : strings.verdictSellPartially;
-  const headline =
-    verdict === 'SELL_NOW' ? strings.sellNowHeadline : `${hold_days} ${strings.holdDaysSuffix}`;
-
-  const banner = el('div', `verdict-banner ${toneClass}`);
-  const headerRow = el('div', 'verdict-head');
-  headerRow.append(buildVerdictIcon(verdict), el('span', 'verdict-pill', label));
-  banner.append(
-    headerRow,
-    el('h2', 'verdict-headline', headline),
-    el('p', 'verdict-summary', summary_one_line),
-  );
-
-  if (verdict === 'SELL_PARTIALLY') {
-    const pct = Math.round(sell_fraction_now * 100);
-    banner.appendChild(el('p', 'verdict-fraction', `${strings.sellFractionNote} ${pct}%`));
-  }
-
+): { controls: HTMLElement; voiceStatus: HTMLElement } {
   const controls = el('div', 'voice-playback-controls');
   const replayBtn = el('button', 'btn btn-secondary', strings.replayVoiceBtn);
   replayBtn.type = 'button';
@@ -96,25 +45,49 @@ function buildVerdictBanner(
   const voiceStatus = el('p', 'voice-status');
   voiceStatus.id = 'voice-playback-status';
   voiceStatus.setAttribute('aria-live', 'polite');
-  banner.append(controls, voiceStatus);
+  return { controls, voiceStatus };
+}
 
+function buildVerdictBanner(
+  data: AdviceResponse,
+  strings: UiStrings,
+  onReplay: () => void,
+  onStop: () => void,
+): HTMLElement {
+  const { verdict, hold_days, sell_fraction_now, summary_one_line } = data.advice;
+  const presentation = getVerdictPresentation(verdict, strings);
+  const headline =
+    verdict === 'SELL_NOW' ? strings.sellNowHeadline : `${hold_days} ${strings.holdDaysSuffix}`;
+
+  const banner = el('div', `verdict-banner ${presentation.toneClass}`);
+  const headerRow = el('div', 'verdict-head');
+  headerRow.append(buildVerdictIcon(verdict), el('span', 'verdict-pill', presentation.label));
+  banner.append(
+    headerRow,
+    el('h2', 'verdict-headline', headline),
+    el('p', 'verdict-summary', summary_one_line),
+  );
+
+  if (verdict === 'SELL_PARTIALLY') {
+    const pct = Math.round(sell_fraction_now * 100);
+    banner.appendChild(el('p', 'verdict-fraction', `${strings.sellFractionNote} ${pct}%`));
+  }
+
+  const { controls, voiceStatus } = buildVoicePlaybackControls(strings, onReplay, onStop);
+  banner.append(controls, voiceStatus);
   if (data.meta.historySaved) {
     banner.appendChild(el('p', 'history-saved-badge', strings.historySavedBadge));
   }
   return banner;
 }
 
-function buildMetricsGrid(
-  data: AdviceResponse,
-  strings: UiStrings,
-  lang: LanguageCode,
-): HTMLElement {
+function buildMetricsGrid(data: AdviceResponse, strings: UiStrings): HTMLElement {
   const grid = el('div', 'metrics-grid');
   const cards: Array<[string, string]> = [
-    [strings.expectedGainTitle, formatInr(data.advice.expected_net_gain_inr, lang)],
+    [strings.expectedGainTitle, formatInr(data.advice.expected_net_gain_inr)],
     [
       strings.expectedRangeTitle,
-      `${formatInr(data.advice.expected_price_range_per_quintal.low, lang)} – ${formatInr(data.advice.expected_price_range_per_quintal.high, lang)} (${strings.perQuintalUnit})`,
+      `${formatInr(data.advice.expected_price_range_per_quintal.low)} – ${formatInr(data.advice.expected_price_range_per_quintal.high)} (${strings.perQuintalUnit})`,
     ],
     [
       strings.bestWindowTitle,
@@ -133,10 +106,32 @@ function buildMetricsGrid(
   return grid;
 }
 
+function collectSpoilageTriggers(
+  weatherRisk: AdviceResponse['data_summary']['weatherRisk'],
+  strings: UiStrings,
+): string[] {
+  const triggers: string[] = [];
+  if ((weatherRisk.heatWaveDays ?? 0) > 0 || weatherRisk.flags.includes('HEAT_WAVE_SPOILAGE')) {
+    triggers.push(`${strings.spoilageHeatTrigger} ${weatherRisk.heatWaveDays ?? 1}`);
+  }
+  if (
+    (weatherRisk.heavyRainDays ?? 0) >= 2 ||
+    weatherRisk.flags.includes('RAIN_STORAGE_SPOILAGE')
+  ) {
+    triggers.push(`${strings.spoilageRainTrigger} ${weatherRisk.heavyRainDays ?? 2}`);
+  }
+  if (
+    (weatherRisk.highHumidityDays ?? 0) >= 2 ||
+    weatherRisk.flags.includes('HIGH_HUMIDITY_FUNGAL')
+  ) {
+    triggers.push(`${strings.spoilageHumidityTrigger} ${weatherRisk.highHumidityDays ?? 2}`);
+  }
+  return triggers;
+}
+
 function buildSpoilageAlertSection(data: AdviceResponse, strings: UiStrings): HTMLElement {
   const { weatherAvailable, weatherRisk } = data.data_summary;
   const spoilageRate = data.economics.assumptions.spoilageRatePercentPerDay;
-
   if (!weatherAvailable) {
     const box = el('section', 'spoilage-alert spoilage-missing');
     box.id = 'spoilage-alert-box';
@@ -160,7 +155,6 @@ function buildSpoilageAlertSection(data: AdviceResponse, strings: UiStrings): HT
       : 'spoilage-alert spoilage-calm';
   const box = el('section', boxClass);
   box.id = 'spoilage-alert-box';
-
   const titleText = weatherRisk.spoilageAlert
     ? strings.spoilageAlertHighTitle
     : hasWatch
@@ -168,23 +162,7 @@ function buildSpoilageAlertSection(data: AdviceResponse, strings: UiStrings): HT
       : strings.spoilageUrgencyCalm;
   box.appendChild(el('h3', 'spoilage-title', titleText));
 
-  const triggers: string[] = [];
-  if ((weatherRisk.heatWaveDays ?? 0) > 0 || weatherRisk.flags.includes('HEAT_WAVE_SPOILAGE')) {
-    triggers.push(`${strings.spoilageHeatTrigger} ${weatherRisk.heatWaveDays ?? 1}`);
-  }
-  if (
-    (weatherRisk.heavyRainDays ?? 0) >= 2 ||
-    weatherRisk.flags.includes('RAIN_STORAGE_SPOILAGE')
-  ) {
-    triggers.push(`${strings.spoilageRainTrigger} ${weatherRisk.heavyRainDays ?? 2}`);
-  }
-  if (
-    (weatherRisk.highHumidityDays ?? 0) >= 2 ||
-    weatherRisk.flags.includes('HIGH_HUMIDITY_FUNGAL')
-  ) {
-    triggers.push(`${strings.spoilageHumidityTrigger} ${weatherRisk.highHumidityDays ?? 2}`);
-  }
-
+  const triggers = collectSpoilageTriggers(weatherRisk, strings);
   if (triggers.length > 0) {
     const list = el('ul', 'reasons-list');
     for (const item of triggers) {
@@ -192,7 +170,6 @@ function buildSpoilageAlertSection(data: AdviceResponse, strings: UiStrings): HT
     }
     box.appendChild(list);
   }
-
   if (weatherRisk.spoilageAlert) {
     box.appendChild(el('p', 'spoilage-urgency', strings.spoilageUrgencyHigh));
   } else if (hasWatch) {
@@ -208,20 +185,16 @@ function buildSpoilageAlertSection(data: AdviceResponse, strings: UiStrings): HT
   return box;
 }
 
-function buildEconomicsSection(
-  data: AdviceResponse,
-  strings: UiStrings,
-  lang: LanguageCode,
-): HTMLElement {
+function buildEconomicsSection(data: AdviceResponse, strings: UiStrings): HTMLElement {
   const section = el('section', 'result-section');
   section.appendChild(el('h3', undefined, strings.profitBreakdownTitle));
   const econ = data.economics.recommended;
   const dl = el('dl', 'breakdown-list');
   const rows: Array<[string, string, boolean]> = [
-    [strings.grossPriceGainLabel, formatInr(econ.grossGainInr, lang), false],
-    [strings.storageCostLabel, formatInr(-econ.storageCostInr, lang), false],
-    [strings.spoilageLossLabel, formatInr(-econ.spoilageLossInr, lang), false],
-    [strings.netGainLabel, formatInr(econ.netGainInr, lang), true],
+    [strings.grossPriceGainLabel, formatInr(econ.grossGainInr), false],
+    [strings.storageCostLabel, formatInr(-econ.storageCostInr), false],
+    [strings.spoilageLossLabel, formatInr(-econ.spoilageLossInr), false],
+    [strings.netGainLabel, formatInr(econ.netGainInr), true],
   ];
   for (const [term, val, isTotal] of rows) {
     const row = el('div', isTotal ? 'breakdown-row breakdown-total' : 'breakdown-row');
@@ -232,28 +205,12 @@ function buildEconomicsSection(
   return section;
 }
 
-function buildMandiComparisonSection(
-  data: AdviceResponse,
+function buildMandiTable(
+  ranked: AdviceResponse['mandi_comparison'],
+  selectedMandi: AdviceResponse['request']['mandi'],
   strings: UiStrings,
   lang: LanguageCode,
 ): HTMLElement {
-  const section = el('section', 'result-section');
-  section.id = 'mandi-comparison-section';
-  section.appendChild(el('h3', undefined, strings.mandiComparisonTitle));
-
-  const ranked = data.mandi_comparison;
-  const top = ranked[0];
-  const current = ranked.find((m) => m.mandi === data.request.mandi);
-  if (top && current) {
-    const topName = lang === 'hi' ? top.nameHi : top.nameEn;
-    const diff = top.netPricePerQuintal - current.netPricePerQuintal;
-    const hintText =
-      top.mandi !== current.mandi && diff > 0
-        ? `${strings.mandiComparisonBestHint} ${topName} (+${formatInr(diff, lang)} / ${strings.perQuintalUnit})`
-        : strings.mandiComparisonTopHere;
-    section.appendChild(el('p', 'mandi-best-hint', hintText));
-  }
-
   const tableWrap = el('div', 'table-scroll');
   const table = el('table', 'mandi-table');
   const thead = document.createElement('thead');
@@ -273,11 +230,10 @@ function buildMandiComparisonSection(
     headRow.appendChild(th);
   }
   thead.appendChild(headRow);
-  table.appendChild(thead);
 
   const tbody = document.createElement('tbody');
   for (const rowData of ranked) {
-    const isSelected = rowData.mandi === data.request.mandi;
+    const isSelected = rowData.mandi === selectedMandi;
     const tr = document.createElement('tr');
     if (isSelected) {
       tr.className = 'mandi-row-selected';
@@ -285,12 +241,12 @@ function buildMandiComparisonSection(
     const mandiName = lang === 'hi' ? rowData.nameHi : rowData.nameEn;
     const cells = [
       isSelected ? `${mandiName} (${strings.mandiSelectedBadge})` : mandiName,
-      formatInr(rowData.pricePerQuintal, lang),
+      formatInr(rowData.pricePerQuintal),
       rowData.arrivalsQuintals !== undefined
         ? `${rowData.arrivalsQuintals} ${strings.historyQuantityUnit}`
         : '—',
-      `${rowData.distanceKm} km (-${formatInr(rowData.transportCostPerQuintal, lang)})`,
-      formatInr(rowData.netPricePerQuintal, lang),
+      `${rowData.distanceKm} km (-${formatInr(rowData.transportCostPerQuintal)})`,
+      formatInr(rowData.netPricePerQuintal),
       rowData.latestDate ?? '—',
     ];
     for (const val of cells) {
@@ -300,10 +256,35 @@ function buildMandiComparisonSection(
     }
     tbody.appendChild(tr);
   }
-  table.appendChild(tbody);
+  table.append(thead, tbody);
   tableWrap.appendChild(table);
+  return tableWrap;
+}
+
+function buildMandiComparisonSection(
+  data: AdviceResponse,
+  strings: UiStrings,
+  lang: LanguageCode,
+): HTMLElement {
+  const section = el('section', 'result-section');
+  section.id = 'mandi-comparison-section';
+  section.appendChild(el('h3', undefined, strings.mandiComparisonTitle));
+
+  const ranked = data.mandi_comparison;
+  const top = ranked[0];
+  const current = ranked.find((m) => m.mandi === data.request.mandi);
+  if (top && current) {
+    const topName = lang === 'hi' ? top.nameHi : top.nameEn;
+    const diff = top.netPricePerQuintal - current.netPricePerQuintal;
+    const hintText =
+      top.mandi !== current.mandi && diff > 0
+        ? `${strings.mandiComparisonBestHint} ${topName} (+${formatInr(diff)} / ${strings.perQuintalUnit})`
+        : strings.mandiComparisonTopHere;
+    section.appendChild(el('p', 'mandi-best-hint', hintText));
+  }
+
   section.append(
-    tableWrap,
+    buildMandiTable(ranked, data.request.mandi, strings, lang),
     el('p', 'muted-text', `${strings.mandiAssumptionsNote} ${strings.mandiComparisonDisclaimer}`),
   );
   return section;
@@ -337,16 +318,12 @@ function buildShareCardSection(
   const whatsappBtn = el('button', 'btn btn-primary', strings.shareWhatsAppBtn);
   whatsappBtn.type = 'button';
   whatsappBtn.id = 'share-whatsapp-btn';
-  whatsappBtn.addEventListener('click', () => {
-    void triggerShare('whatsapp');
-  });
+  whatsappBtn.addEventListener('click', () => void triggerShare('whatsapp'));
 
   const downloadBtn = el('button', 'btn btn-secondary', strings.downloadCardBtn);
   downloadBtn.type = 'button';
   downloadBtn.id = 'download-card-btn';
-  downloadBtn.addEventListener('click', () => {
-    void triggerShare('download');
-  });
+  downloadBtn.addEventListener('click', () => void triggerShare('download'));
 
   actions.append(whatsappBtn, downloadBtn);
   section.append(actions, statusEl, el('p', 'muted-text', strings.shareDisclaimerLine));
@@ -385,23 +362,19 @@ function buildReasonsAndRisks(data: AdviceResponse, strings: UiStrings): HTMLEle
   return wrap;
 }
 
-function buildDataSummarySection(
-  data: AdviceResponse,
-  strings: UiStrings,
-  lang: LanguageCode,
-): HTMLElement {
+function buildDataSummarySection(data: AdviceResponse, strings: UiStrings): HTMLElement {
   const section = el('section', 'result-section');
   section.appendChild(el('h3', undefined, strings.dataSummaryTitle));
   const summary = data.data_summary;
-  const statusLine = el(
-    'p',
-    'status-chips',
-    `${strings.dataQualityLabel}: ${strings.confidenceLevels[summary.dataQuality]} • ${
-      summary.weatherAvailable ? strings.weatherAvailableYes : strings.weatherAvailableNo
-    }`,
+  section.appendChild(
+    el(
+      'p',
+      'status-chips',
+      `${strings.dataQualityLabel}: ${strings.confidenceLevels[summary.dataQuality]} • ${
+        summary.weatherAvailable ? strings.weatherAvailableYes : strings.weatherAvailableNo
+      }`,
+    ),
   );
-  section.appendChild(statusLine);
-
   if (!summary.weatherAvailable) {
     section.appendChild(el('p', 'notice-banner', strings.weatherUnavailableNotice));
   }
@@ -411,16 +384,16 @@ function buildDataSummarySection(
 
   const dl = el('dl', 'breakdown-list');
   const items: Array<[string, string]> = [
-    [strings.currentPriceLabel, `${formatInr(summary.currentPricePerQuintal, lang)} / qtl`],
+    [strings.currentPriceLabel, `${formatInr(summary.currentPricePerQuintal)} / qtl`],
     [
       strings.avg4WeekLabel,
-      summary.movingAvg4Week !== null ? formatInr(summary.movingAvg4Week, lang) : '—',
+      summary.movingAvg4Week !== null ? formatInr(summary.movingAvg4Week) : '—',
     ],
     [
       strings.avg12WeekLabel,
-      summary.movingAvg12Week !== null ? formatInr(summary.movingAvg12Week, lang) : '—',
+      summary.movingAvg12Week !== null ? formatInr(summary.movingAvg12Week) : '—',
     ],
-    [strings.trendSlopeLabel, `${formatInr(summary.trendSlopePerWeek, lang)} / wk`],
+    [strings.trendSlopeLabel, `${formatInr(summary.trendSlopePerWeek)} / wk`],
     [strings.arrivalsLabel, strings.arrivalPressureLabels[summary.arrivalPressure.pressure]],
     [strings.volatilityLabel, `${summary.volatilityPercent}%`],
   ];
@@ -450,9 +423,9 @@ export function renderAdviceResult(params: {
 
   const card = el('article', 'result-card');
   card.appendChild(buildVerdictBanner(data, strings, onReplay, onStop));
-  card.appendChild(buildMetricsGrid(data, strings, lang));
+  card.appendChild(buildMetricsGrid(data, strings));
   card.appendChild(buildSpoilageAlertSection(data, strings));
-  card.appendChild(buildEconomicsSection(data, strings, lang));
+  card.appendChild(buildEconomicsSection(data, strings));
   card.appendChild(buildReasonsAndRisks(data, strings));
   card.appendChild(buildMandiComparisonSection(data, strings, lang));
 
@@ -464,7 +437,7 @@ export function renderAdviceResult(params: {
   card.appendChild(chartSection);
 
   card.appendChild(buildShareCardSection(data, strings, lang, meta));
-  card.appendChild(buildDataSummarySection(data, strings, lang));
+  card.appendChild(buildDataSummarySection(data, strings));
 
   const disclaimer = el('aside', 'disclaimer-box');
   disclaimer.append(

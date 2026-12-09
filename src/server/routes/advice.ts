@@ -2,12 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { AiClient, GeneratedAdvice } from '../../ai/client.js';
 import {
-  CROP_IDS,
   CROPS,
-  MANDI_IDS,
   MANDIS,
   TRANSPORT_COST_PER_KM_PER_QUINTAL,
-  type CropId,
   type MandiId,
 } from '../../analytics/cropConfig.js';
 import { holdEconomics } from '../../analytics/economics.js';
@@ -24,14 +21,21 @@ import type { WeatherService } from '../../services/weather.js';
 import type { Logger } from '../logger.js';
 import { getAuthUser } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { asyncHandler, parseBody } from '../middleware/validate.js';
+import {
+  asyncHandler,
+  cropIdEnumSchema,
+  languageEnumSchema,
+  mandiIdEnumSchema,
+  parseBody,
+  storageCapabilityEnumSchema,
+} from '../middleware/validate.js';
 
 const adviceRequestSchema = z.object({
-  crop: z.enum(CROP_IDS as [CropId, ...CropId[]]),
-  mandi: z.enum(MANDI_IDS as [MandiId, ...MandiId[]]),
+  crop: cropIdEnumSchema,
+  mandi: mandiIdEnumSchema,
   quantity_quintals: z.number().finite().min(1).max(1000),
-  storage: z.enum(['NONE', 'UP_TO_1_WEEK', 'UP_TO_2_WEEKS', 'UP_TO_1_MONTH']),
-  language: z.enum(['hi', 'en']).default('hi'),
+  storage: storageCapabilityEnumSchema,
+  language: languageEnumSchema.default('hi'),
 });
 
 /**
@@ -146,6 +150,16 @@ function buildDataSummary(signals: AnalyticsSignals): AdviceApiResponse['data_su
   };
 }
 
+function buildMandiComparisonList(
+  signals: AnalyticsSignals,
+): AdviceApiResponse['mandi_comparison'] {
+  return signals.mandiComparison.map((entry) => ({
+    ...entry,
+    nameEn: MANDIS[entry.mandi].nameEn,
+    nameHi: MANDIS[entry.mandi].nameHi,
+  }));
+}
+
 function buildAdviceResponse(params: {
   inputs: AdviceRequestInputs;
   signals: AnalyticsSignals;
@@ -177,11 +191,7 @@ function buildAdviceResponse(params: {
       forecast: signals.forecast.slice(0, 14),
       recommendedSellDay: advice.hold_days,
     },
-    mandi_comparison: signals.mandiComparison.map((entry) => ({
-      ...entry,
-      nameEn: MANDIS[entry.mandi].nameEn,
-      nameHi: MANDIS[entry.mandi].nameHi,
-    })),
+    mandi_comparison: buildMandiComparisonList(signals),
     meta: {
       source: advice.source,
       cached: false,
@@ -278,6 +288,35 @@ async function computeAndCacheAdvice(
   return payload;
 }
 
+async function handleAdviceRequest(
+  rawBody: unknown,
+  authUid: string | undefined,
+  deps: AdviceRouterDeps,
+  nowMs: number,
+): Promise<AdviceApiResponse> {
+  const parsed = parseBody(adviceRequestSchema, rawBody);
+  const inputs: AdviceRequestInputs = {
+    crop: parsed.crop,
+    mandi: parsed.mandi,
+    quantityQuintals: parsed.quantity_quintals,
+    storage: parsed.storage,
+    language: parsed.language,
+  };
+  const cacheKey = deps.adviceCache.buildKey(inputs);
+  const cached = deps.adviceCache.get(cacheKey);
+  const basePayload = cached ?? (await computeAndCacheAdvice(inputs, cacheKey, deps, nowMs));
+  const persisted = await tryPersistAdvice({ uid: authUid, payload: basePayload, deps });
+  return {
+    ...basePayload,
+    meta: {
+      ...basePayload.meta,
+      cached: Boolean(cached),
+      ...(authUid ? { historySaved: persisted.historySaved } : {}),
+      ...(persisted.historyId ? { historyId: persisted.historyId } : {}),
+    },
+  };
+}
+
 /**
  * Creates the POST /api/advice router orchestrating analytics, weather, AI, and caching.
  */
@@ -288,48 +327,9 @@ export function createAdviceRouter(deps: AdviceRouterDeps): Router {
   router.post(
     '/',
     asyncHandler(async (req, res) => {
-      const parsed = parseBody(adviceRequestSchema, req.body);
-      const inputs: AdviceRequestInputs = {
-        crop: parsed.crop,
-        mandi: parsed.mandi,
-        quantityQuintals: parsed.quantity_quintals,
-        storage: parsed.storage,
-        language: parsed.language,
-      };
       const authUser = getAuthUser(res);
-      const cacheKey = deps.adviceCache.buildKey(inputs);
-      const cached = deps.adviceCache.get(cacheKey);
-      if (cached) {
-        const persisted = await tryPersistAdvice({
-          uid: authUser?.uid,
-          payload: cached,
-          deps,
-        });
-        res.status(200).json({
-          ...cached,
-          meta: {
-            ...cached.meta,
-            cached: true,
-            ...(authUser ? { historySaved: persisted.historySaved } : {}),
-            ...(persisted.historyId ? { historyId: persisted.historyId } : {}),
-          },
-        });
-        return;
-      }
-      const responsePayload = await computeAndCacheAdvice(inputs, cacheKey, deps, nowFn());
-      const persisted = await tryPersistAdvice({
-        uid: authUser?.uid,
-        payload: responsePayload,
-        deps,
-      });
-      res.status(200).json({
-        ...responsePayload,
-        meta: {
-          ...responsePayload.meta,
-          ...(authUser ? { historySaved: persisted.historySaved } : {}),
-          ...(persisted.historyId ? { historyId: persisted.historyId } : {}),
-        },
-      });
+      const responsePayload = await handleAdviceRequest(req.body, authUser?.uid, deps, nowFn());
+      res.status(200).json(responsePayload);
     }),
   );
 

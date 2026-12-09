@@ -4,6 +4,7 @@ import type { CropId, MandiId, StorageCapability } from '../analytics/cropConfig
 import type { DataQualityLevel, Verdict } from '../analytics/types.js';
 import type { Logger } from '../server/logger.js';
 import { AppError } from '../server/middleware/errorHandler.js';
+import { withPromiseTimeout } from './asyncUtils.js';
 
 /**
  * Advice summary persisted under users/{uid}/advice/{adviceId}.
@@ -71,20 +72,18 @@ export interface HistoryRepository {
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_LIMIT = 25;
 
-async function withTimeout<T>(
+async function runFirestoreWithTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
   logger?: Logger,
   operation = 'firestore_operation',
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error(`${operation} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-    });
-    return await Promise.race([promise, timeoutPromise]);
+    return await withPromiseTimeout(
+      promise,
+      timeoutMs,
+      `${operation} timed out after ${timeoutMs}ms`,
+    );
   } catch (err) {
     logger?.error('firestore_operation_failed', {
       operation,
@@ -95,10 +94,6 @@ async function withTimeout<T>(
       'HISTORY_UNAVAILABLE',
       'Could not access saved advice history right now. Please try again.',
     );
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
   }
 }
 
@@ -110,6 +105,122 @@ function defaultProfile(uid: string): UserProfile {
   };
 }
 
+function buildAdviceRecord(uid: string, input: SavedAdviceInput): SavedAdviceRecord {
+  return {
+    id: crypto.randomUUID(),
+    uid,
+    crop: input.crop,
+    mandi: input.mandi,
+    quantityQuintals: input.quantityQuintals,
+    storage: input.storage,
+    language: input.language,
+    verdict: input.verdict,
+    holdDays: input.holdDays,
+    sellFractionNow: input.sellFractionNow,
+    expectedNetGainInr: input.expectedNetGainInr,
+    expectedPriceRangePerQuintal: input.expectedPriceRangePerQuintal,
+    summaryOneLine: input.summaryOneLine,
+    reasoning: [...input.reasoning],
+    dataQuality: input.dataQuality,
+    weatherAvailable: input.weatherAvailable,
+    source: input.source,
+    dataLabel: input.dataLabel,
+    createdAt: input.createdAt ?? new Date().toISOString(),
+  };
+}
+
+function mergeUserProfile(
+  uid: string,
+  current: UserProfile,
+  update: UserProfileUpdate,
+): UserProfile {
+  const homeMandi = update.homeMandi === null ? undefined : (update.homeMandi ?? current.homeMandi);
+  const crops = update.crops !== undefined ? [...update.crops] : current.crops;
+  return {
+    uid,
+    language: update.language ?? current.language,
+    ...(homeMandi !== undefined ? { homeMandi } : {}),
+    ...(crops !== undefined ? { crops: [...crops] } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeFirestoreProfile(uid: string, raw: Partial<UserProfile>): UserProfile {
+  return {
+    uid,
+    language: raw.language === 'en' ? 'en' : 'hi',
+    ...(raw.homeMandi ? { homeMandi: raw.homeMandi } : {}),
+    ...(Array.isArray(raw.crops) ? { crops: raw.crops } : {}),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
+async function saveAdviceToFirestore(
+  firestore: Firestore,
+  uid: string,
+  input: SavedAdviceInput,
+  timeoutMs: number,
+  logger?: Logger,
+): Promise<SavedAdviceRecord> {
+  const record = buildAdviceRecord(uid, input);
+  const docRef = firestore.collection('users').doc(uid).collection('advice').doc(record.id);
+  await runFirestoreWithTimeout(docRef.set(record), timeoutMs, logger, 'saveAdvice');
+  return record;
+}
+
+async function listAdviceFromFirestore(
+  firestore: Firestore,
+  uid: string,
+  limit: number,
+  timeoutMs: number,
+  logger?: Logger,
+): Promise<SavedAdviceRecord[]> {
+  const safeLimit = Math.min(50, Math.max(1, limit));
+  const queryRef = firestore
+    .collection('users')
+    .doc(uid)
+    .collection('advice')
+    .orderBy('createdAt', 'desc')
+    .limit(safeLimit);
+  const snapshot = await runFirestoreWithTimeout(queryRef.get(), timeoutMs, logger, 'listAdvice');
+  return snapshot.docs.map((doc) => doc.data() as SavedAdviceRecord);
+}
+
+async function deleteAdviceFromFirestore(
+  firestore: Firestore,
+  uid: string,
+  adviceId: string,
+  timeoutMs: number,
+  logger?: Logger,
+): Promise<boolean> {
+  const docRef = firestore.collection('users').doc(uid).collection('advice').doc(adviceId);
+  const existing = await runFirestoreWithTimeout(
+    docRef.get(),
+    timeoutMs,
+    logger,
+    'getAdviceForDelete',
+  );
+  if (!existing.exists) {
+    return false;
+  }
+  await runFirestoreWithTimeout(docRef.delete(), timeoutMs, logger, 'deleteAdvice');
+  return true;
+}
+
+async function getProfileFromFirestore(
+  firestore: Firestore,
+  uid: string,
+  timeoutMs: number,
+  logger?: Logger,
+): Promise<UserProfile> {
+  const docRef = firestore.collection('users').doc(uid);
+  const snap = await runFirestoreWithTimeout(docRef.get(), timeoutMs, logger, 'getProfile');
+  if (!snap.exists) {
+    return defaultProfile(uid);
+  }
+  return normalizeFirestoreProfile(uid, snap.data() as Partial<UserProfile>);
+}
+
 /**
  * Creates a Firestore-backed HistoryRepository scoped strictly to users/{uid}.
  */
@@ -119,94 +230,17 @@ export function createFirestoreHistoryRepository(
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): HistoryRepository {
   return {
-    async saveAdvice(uid, input): Promise<SavedAdviceRecord> {
-      const id = crypto.randomUUID();
-      const createdAt = input.createdAt ?? new Date().toISOString();
-      const record: SavedAdviceRecord = {
-        id,
-        uid,
-        crop: input.crop,
-        mandi: input.mandi,
-        quantityQuintals: input.quantityQuintals,
-        storage: input.storage,
-        language: input.language,
-        verdict: input.verdict,
-        holdDays: input.holdDays,
-        sellFractionNow: input.sellFractionNow,
-        expectedNetGainInr: input.expectedNetGainInr,
-        expectedPriceRangePerQuintal: input.expectedPriceRangePerQuintal,
-        summaryOneLine: input.summaryOneLine,
-        reasoning: [...input.reasoning],
-        dataQuality: input.dataQuality,
-        weatherAvailable: input.weatherAvailable,
-        source: input.source,
-        dataLabel: input.dataLabel,
-        createdAt,
-      };
-      const docRef = firestore.collection('users').doc(uid).collection('advice').doc(id);
-      await withTimeout(docRef.set(record), timeoutMs, logger, 'saveAdvice');
-      return record;
-    },
-
-    async listAdvice(uid, limit = DEFAULT_LIMIT): Promise<SavedAdviceRecord[]> {
-      const safeLimit = Math.min(50, Math.max(1, limit));
-      const queryRef = firestore
-        .collection('users')
-        .doc(uid)
-        .collection('advice')
-        .orderBy('createdAt', 'desc')
-        .limit(safeLimit);
-      const snapshot = await withTimeout(queryRef.get(), timeoutMs, logger, 'listAdvice');
-      return snapshot.docs.map((doc) => doc.data() as SavedAdviceRecord);
-    },
-
-    async deleteAdvice(uid, adviceId): Promise<boolean> {
-      const docRef = firestore.collection('users').doc(uid).collection('advice').doc(adviceId);
-      const existing = await withTimeout(docRef.get(), timeoutMs, logger, 'getAdviceForDelete');
-      if (!existing.exists) {
-        return false;
-      }
-      await withTimeout(docRef.delete(), timeoutMs, logger, 'deleteAdvice');
-      return true;
-    },
-
-    async getProfile(uid): Promise<UserProfile> {
-      const docRef = firestore.collection('users').doc(uid);
-      const snap = await withTimeout(docRef.get(), timeoutMs, logger, 'getProfile');
-      if (!snap.exists) {
-        return defaultProfile(uid);
-      }
-      const data = snap.data() as Partial<UserProfile>;
-      return {
-        uid,
-        language: data.language === 'en' ? 'en' : 'hi',
-        ...(data.homeMandi ? { homeMandi: data.homeMandi } : {}),
-        ...(Array.isArray(data.crops) ? { crops: data.crops } : {}),
-        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
-      };
-    },
-
+    saveAdvice: (uid, input) => saveAdviceToFirestore(firestore, uid, input, timeoutMs, logger),
+    listAdvice: (uid, limit = DEFAULT_LIMIT) =>
+      listAdviceFromFirestore(firestore, uid, limit, timeoutMs, logger),
+    deleteAdvice: (uid, adviceId) =>
+      deleteAdviceFromFirestore(firestore, uid, adviceId, timeoutMs, logger),
+    getProfile: (uid) => getProfileFromFirestore(firestore, uid, timeoutMs, logger),
     async updateProfile(uid, update): Promise<UserProfile> {
-      const current = await this.getProfile(uid);
-      const next: UserProfile = {
-        uid,
-        language: update.language ?? current.language,
-        ...(update.homeMandi === null
-          ? {}
-          : update.homeMandi !== undefined
-            ? { homeMandi: update.homeMandi }
-            : current.homeMandi !== undefined
-              ? { homeMandi: current.homeMandi }
-              : {}),
-        ...(update.crops !== undefined
-          ? { crops: [...update.crops] }
-          : current.crops !== undefined
-            ? { crops: [...current.crops] }
-            : {}),
-        updatedAt: new Date().toISOString(),
-      };
+      const current = await getProfileFromFirestore(firestore, uid, timeoutMs, logger);
+      const next = mergeUserProfile(uid, current, update);
       const docRef = firestore.collection('users').doc(uid);
-      await withTimeout(docRef.set(next), timeoutMs, logger, 'updateProfile');
+      await runFirestoreWithTimeout(docRef.set(next), timeoutMs, logger, 'updateProfile');
       return next;
     },
   };
@@ -274,23 +308,7 @@ export class InMemoryHistoryRepository implements HistoryRepository {
    */
   public async updateProfile(uid: string, update: UserProfileUpdate): Promise<UserProfile> {
     const current = await this.getProfile(uid);
-    const next: UserProfile = {
-      uid,
-      language: update.language ?? current.language,
-      ...(update.homeMandi === null
-        ? {}
-        : update.homeMandi !== undefined
-          ? { homeMandi: update.homeMandi }
-          : current.homeMandi !== undefined
-            ? { homeMandi: current.homeMandi }
-            : {}),
-      ...(update.crops !== undefined
-        ? { crops: [...update.crops] }
-        : current.crops !== undefined
-          ? { crops: [...current.crops] }
-          : {}),
-      updatedAt: new Date().toISOString(),
-    };
+    const next = mergeUserProfile(uid, current, update);
     this.profileByUid.set(uid, next);
     return next;
   }

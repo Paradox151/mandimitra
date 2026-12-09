@@ -28,6 +28,17 @@ export function getAuthUser(res: Response): AuthenticatedUser | undefined {
   return undefined;
 }
 
+/**
+ * Returns the authenticated user attached to response locals, or throws 401 UNAUTHORIZED.
+ */
+export function requireAuthUser(res: Response): AuthenticatedUser {
+  const user = getAuthUser(res);
+  if (!user) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+  }
+  return user;
+}
+
 function setAuthUser(res: Response, user: AuthenticatedUser): void {
   res.locals[AUTH_USER_LOCAL_KEY] = user;
 }

@@ -6,8 +6,17 @@ import {
   type FirebaseAuthController,
   type FirebaseModularSdk,
 } from './firebase.js';
-import { applyLanguage, getStrings, loadSavedLanguage, type LanguageCode } from './i18n/index.js';
+import { getStrings, loadSavedLanguage, type LanguageCode } from './i18n/index.js';
 import type { MetaResponse, SavedAdviceRecord } from './types.js';
+import {
+  applySharedChromeStrings,
+  createDomEl,
+  formatInr,
+  getVerdictPresentation,
+  resolveCropLabel,
+  resolveMandiLabel,
+  setText,
+} from './uiHelpers.js';
 
 interface HistoryState {
   lang: LanguageCode;
@@ -18,29 +27,20 @@ interface HistoryState {
   authController: FirebaseAuthController;
 }
 
-function setText(id: string, text: string): void {
-  const node = document.getElementById(id);
-  if (node) {
-    node.textContent = text;
-  }
-}
-
-function formatInr(amount: number): string {
-  const sign = amount < 0 ? '-' : '';
-  return `${sign}₹${Math.abs(Math.round(amount)).toLocaleString('en-IN')}`;
-}
-
-function resolveNames(
-  record: SavedAdviceRecord,
-  lang: LanguageCode,
-  meta: MetaResponse | null,
-): { cropName: string; mandiName: string } {
-  const crop = meta?.crops.find((c) => c.id === record.crop);
-  const mandi = meta?.mandis.find((m) => m.id === record.mandi);
-  return {
-    cropName: crop ? (lang === 'hi' ? crop.nameHi : crop.nameEn) : record.crop,
-    mandiName: mandi ? (lang === 'hi' ? mandi.nameHi : mandi.nameEn) : record.mandi,
-  };
+function buildDeleteButton(
+  recordId: string,
+  label: string,
+  deletingLabel: string,
+  onDelete: (id: string) => void,
+): HTMLButtonElement {
+  const delBtn = createDomEl('button', 'btn btn-outline history-delete-btn', label);
+  delBtn.type = 'button';
+  delBtn.addEventListener('click', () => {
+    delBtn.disabled = true;
+    delBtn.textContent = deletingLabel;
+    onDelete(recordId);
+  });
+  return delBtn;
 }
 
 function buildHistoryItemCard(
@@ -49,122 +49,84 @@ function buildHistoryItemCard(
   onDelete: (id: string) => void,
 ): HTMLElement {
   const s = getStrings(state.lang);
-  const { cropName, mandiName } = resolveNames(record, state.lang, state.meta);
-  const card = document.createElement('article');
-  card.className = 'card history-item-card';
+  const cropName = resolveCropLabel(record.crop, state.lang, state.meta);
+  const mandiName = resolveMandiLabel(record.mandi, state.lang, state.meta);
+  const presentation = getVerdictPresentation(record.verdict, s);
+  const card = createDomEl('article', 'card history-item-card');
   card.dataset['adviceId'] = record.id;
 
-  const topRow = document.createElement('div');
-  topRow.className = 'history-item-head';
-  const verdictLabel =
-    record.verdict === 'HOLD'
-      ? s.verdictHold
-      : record.verdict === 'SELL_NOW'
-        ? s.verdictSellNow
-        : s.verdictSellPartially;
-  const verdictTone =
-    record.verdict === 'HOLD'
-      ? 'verdict-hold'
-      : record.verdict === 'SELL_NOW'
-        ? 'verdict-sell'
-        : 'verdict-partial';
-
-  const pill = document.createElement('span');
-  pill.className = `history-verdict-pill ${verdictTone}`;
-  pill.textContent =
+  const topRow = createDomEl('div', 'history-item-head');
+  const pillText =
     record.verdict === 'SELL_NOW'
-      ? verdictLabel
-      : `${verdictLabel} (${record.holdDays} ${s.daysLabel})`;
+      ? presentation.label
+      : `${presentation.label} (${record.holdDays} ${s.daysLabel})`;
+  const pill = createDomEl('span', `history-verdict-pill ${presentation.toneClass}`, pillText);
+  topRow.append(
+    pill,
+    buildDeleteButton(record.id, s.historyDeleteBtn, s.historyDeletingMsg, onDelete),
+  );
 
-  const delBtn = document.createElement('button');
-  delBtn.type = 'button';
-  delBtn.className = 'btn btn-outline history-delete-btn';
-  delBtn.textContent = s.historyDeleteBtn;
-  delBtn.addEventListener('click', () => {
-    delBtn.disabled = true;
-    delBtn.textContent = s.historyDeletingMsg;
-    onDelete(record.id);
-  });
-
-  topRow.append(pill, delBtn);
-
-  const heading = document.createElement('h2');
-  heading.className = 'history-item-title';
-  heading.textContent = `${cropName} • ${mandiName} (${record.quantityQuintals} ${s.historyQuantityUnit})`;
-
-  const summary = document.createElement('p');
-  summary.textContent = record.summaryOneLine;
-
-  const metaLine = document.createElement('p');
-  metaLine.className = 'muted-text';
-  const dateText = record.createdAt.slice(0, 10);
-  metaLine.textContent = `${s.historyExpectedGainLabel}: ${formatInr(record.expectedNetGainInr)} • ${s.historySavedOnLabel}: ${dateText} • ${s.historySampleTag}`;
-
+  const heading = createDomEl(
+    'h2',
+    'history-item-title',
+    `${cropName} • ${mandiName} (${record.quantityQuintals} ${s.historyQuantityUnit})`,
+  );
+  const summary = createDomEl('p', undefined, record.summaryOneLine);
+  const metaLine = createDomEl(
+    'p',
+    'muted-text',
+    `${s.historyExpectedGainLabel}: ${formatInr(record.expectedNetGainInr)} • ${s.historySavedOnLabel}: ${record.createdAt.slice(0, 10)} • ${s.historySampleTag}`,
+  );
   card.append(topRow, heading, summary, metaLine);
   return card;
 }
 
-function renderHistoryPage(state: HistoryState, fetchFn: typeof fetch): void {
+function renderHistoryControlsAndAlerts(state: HistoryState, isSignedIn: boolean): void {
   const s = getStrings(state.lang);
-  applyLanguage(state.lang);
-  setText('skip-link', s.skipToContent);
-  setText('brand-title', s.appName);
-  setText('nav-advisor', s.navAdvisor);
-  setText('nav-history', s.navHistory);
-  setText('nav-about', s.navAbout);
-  const langBtn = document.getElementById('lang-toggle');
-  if (langBtn) {
-    langBtn.textContent = s.langToggleLabel;
-    langBtn.setAttribute('aria-label', s.langToggleAria);
-    langBtn.setAttribute('aria-pressed', String(state.lang === 'en'));
-  }
-
-  setText('history-title', s.historyTitle);
-  setText('history-lead', s.historyLead);
-  setText('history-back-btn', s.historyBackBtn);
-  setText('footer-note', s.footerNote);
-  syncHeaderAuthUi({ controller: state.authController, strings: s });
-
   const authPrompt = document.getElementById('history-auth-prompt');
-  const googlePromptBtn = document.getElementById('history-google-btn');
-  const guestPromptBtn = document.getElementById('history-guest-btn');
-  const listEl = document.getElementById('history-list');
-  const errorEl = document.getElementById('history-error');
-  const emptyEl = document.getElementById('history-empty');
-
-  const user = state.authController.getUser();
   if (authPrompt) {
-    authPrompt.hidden = user !== null;
+    authPrompt.hidden = isSignedIn;
     setText(
       'history-signin-text',
       state.authController.isConfigured() ? s.historySignInPrompt : s.authNotConfiguredMsg,
     );
   }
-  if (googlePromptBtn) {
-    googlePromptBtn.textContent = s.signInGoogleBtn;
-  }
-  if (guestPromptBtn) {
-    guestPromptBtn.textContent = s.signInGuestBtn;
-  }
+  setText('history-google-btn', s.signInGoogleBtn);
+  setText('history-guest-btn', s.signInGuestBtn);
+
+  const errorEl = document.getElementById('history-error');
   if (errorEl) {
     errorEl.hidden = state.error === null;
     errorEl.textContent = state.error ?? '';
   }
+  const emptyEl = document.getElementById('history-empty');
   if (emptyEl) {
-    emptyEl.hidden =
-      user === null || state.loading || state.error !== null || state.items.length > 0;
+    emptyEl.hidden = !isSignedIn || state.loading || state.error !== null || state.items.length > 0;
     emptyEl.textContent = s.historyEmptyMsg;
   }
-  if (listEl) {
-    listEl.replaceChildren();
-    if (user && !state.loading && state.items.length > 0) {
-      for (const item of state.items) {
-        listEl.appendChild(
-          buildHistoryItemCard(item, state, (id) => {
-            void handleDeleteRecord(state, id, fetchFn);
-          }),
-        );
-      }
+}
+
+function renderHistoryPage(state: HistoryState, fetchFn: typeof fetch): void {
+  const s = getStrings(state.lang);
+  applySharedChromeStrings(state.lang, s);
+  setText('history-title', s.historyTitle);
+  setText('history-lead', s.historyLead);
+  setText('history-back-btn', s.historyBackBtn);
+  syncHeaderAuthUi({ controller: state.authController, strings: s });
+
+  const user = state.authController.getUser();
+  renderHistoryControlsAndAlerts(state, user !== null);
+
+  const listEl = document.getElementById('history-list');
+  if (!listEl) {
+    return;
+  }
+  listEl.replaceChildren();
+  if (user && !state.loading && state.items.length > 0) {
+    for (const item of state.items) {
+      listEl.appendChild(
+        buildHistoryItemCard(item, state, (id) => void handleDeleteRecord(state, id, fetchFn)),
+      );
     }
   }
 }
@@ -210,6 +172,23 @@ async function loadHistoryForUser(state: HistoryState, fetchFn: typeof fetch): P
   }
 }
 
+function bindHistoryPageEvents(state: HistoryState, fetchFn: typeof fetch): void {
+  bindHeaderAuthControls({
+    controller: state.authController,
+    getStringsFn: () => getStrings(state.lang),
+  });
+  document.getElementById('lang-toggle')?.addEventListener('click', () => {
+    state.lang = state.lang === 'hi' ? 'en' : 'hi';
+    renderHistoryPage(state, fetchFn);
+  });
+  document.getElementById('history-google-btn')?.addEventListener('click', () => {
+    void state.authController.signInGoogle();
+  });
+  document.getElementById('history-guest-btn')?.addEventListener('click', () => {
+    void state.authController.signInGuest();
+  });
+}
+
 /**
  * Initializes the /history page with auth-gated history retrieval and deletion.
  */
@@ -222,10 +201,9 @@ export async function initHistoryPage(
     fetchFn,
     ...(options.sdkLoader ? { sdkLoader: options.sdkLoader } : {}),
     onAuthChanged: () => {
-      if (!ready) {
-        return;
+      if (ready) {
+        void loadHistoryForUser(state, fetchFn);
       }
-      void loadHistoryForUser(state, fetchFn);
     },
     onAuthError: (kind) => {
       if (!ready) {
@@ -248,21 +226,7 @@ export async function initHistoryPage(
   ready = true;
 
   renderHistoryPage(state, fetchFn);
-  bindHeaderAuthControls({
-    controller: authController,
-    getStringsFn: () => getStrings(state.lang),
-  });
-
-  document.getElementById('lang-toggle')?.addEventListener('click', () => {
-    state.lang = state.lang === 'hi' ? 'en' : 'hi';
-    renderHistoryPage(state, fetchFn);
-  });
-  document.getElementById('history-google-btn')?.addEventListener('click', () => {
-    void authController.signInGoogle();
-  });
-  document.getElementById('history-guest-btn')?.addEventListener('click', () => {
-    void authController.signInGuest();
-  });
+  bindHistoryPageEvents(state, fetchFn);
 
   try {
     state.meta = await fetchMeta(fetchFn);

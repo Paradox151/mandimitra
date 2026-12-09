@@ -204,6 +204,21 @@ function buildLegend(strings: UiStrings): HTMLElement {
   return legend;
 }
 
+function createChartSvgShell(strings: UiStrings): SVGSVGElement {
+  const svg = createSvgEl('svg', {
+    viewBox: `0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`,
+    role: 'img',
+    'aria-labelledby': 'chart-svg-title chart-svg-desc',
+    class: 'price-chart-svg',
+  });
+  const titleEl = createSvgEl('title', { id: 'chart-svg-title' });
+  titleEl.textContent = strings.chartTitle;
+  const descEl = createSvgEl('desc', { id: 'chart-svg-desc' });
+  descEl.textContent = strings.chartDesc;
+  svg.append(titleEl, descEl);
+  return svg;
+}
+
 /**
  * Renders an accessible inline SVG price outlook chart and tabular alternative into a container.
  */
@@ -227,18 +242,7 @@ export function renderPriceChart(
       ? PAD_TOP + plotHeight / 2
       : PAD_TOP + ((maxPrice - price) / (maxPrice - minPrice)) * plotHeight;
 
-  const svg = createSvgEl('svg', {
-    viewBox: `0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`,
-    role: 'img',
-    'aria-labelledby': 'chart-svg-title chart-svg-desc',
-    class: 'price-chart-svg',
-  });
-  const titleEl = createSvgEl('title', { id: 'chart-svg-title' });
-  titleEl.textContent = strings.chartTitle;
-  const descEl = createSvgEl('desc', { id: 'chart-svg-desc' });
-  descEl.textContent = strings.chartDesc;
-  svg.append(titleEl, descEl);
-
+  const svg = createChartSvgShell(strings);
   renderGridAndAxes(svg, minPrice, maxPrice, xAt, yAt, data.historical.length, totalCount);
   const histPts = data.historical.map((h, i) => ({ x: xAt(i), y: yAt(h.price) }));
   if (histPts.length > 0) {

@@ -13,7 +13,7 @@ import {
   type FirebaseAuthController,
   type FirebaseModularSdk,
 } from './firebase.js';
-import { applyLanguage, getStrings, loadSavedLanguage, type LanguageCode } from './i18n/index.js';
+import { getStrings, loadSavedLanguage, type LanguageCode } from './i18n/index.js';
 import { renderAdviceResult } from './resultView.js';
 import type {
   AdviceRequestPayload,
@@ -24,6 +24,7 @@ import type {
   MetaResponse,
   StorageCapability,
 } from './types.js';
+import { applySharedChromeStrings, byId, setText } from './uiHelpers.js';
 import {
   isSpeechRecognitionSupported,
   speakText,
@@ -45,21 +46,6 @@ interface AdvisorState {
   pendingIntent: IntentResponse | null;
   recognitionSession: VoiceRecognitionSession | null;
   authController: FirebaseAuthController;
-}
-
-function byId<T extends HTMLElement>(id: string): T {
-  const node = document.getElementById(id);
-  if (!node) {
-    throw new Error(`Missing required element #${id}`);
-  }
-  return node as T;
-}
-
-function setText(id: string, text: string): void {
-  const node = document.getElementById(id);
-  if (node) {
-    node.textContent = text;
-  }
 }
 
 function populateSelectOptions(state: AdvisorState): void {
@@ -98,15 +84,7 @@ function populateSelectOptions(state: AdvisorState): void {
 
 function populateTextNodes(state: AdvisorState): void {
   const s = getStrings(state.lang);
-  setText('skip-link', s.skipToContent);
-  setText('brand-title', s.appName);
-  setText('nav-advisor', s.navAdvisor);
-  setText('nav-history', s.navHistory);
-  setText('nav-about', s.navAbout);
-  const langBtn = byId<HTMLButtonElement>('lang-toggle');
-  langBtn.textContent = s.langToggleLabel;
-  langBtn.setAttribute('aria-label', s.langToggleAria);
-  langBtn.setAttribute('aria-pressed', String(state.lang === 'en'));
+  applySharedChromeStrings(state.lang, s);
   setText('hero-title', s.heroTitle);
   setText('hero-subtitle', s.heroSubtitle);
   setText('mic-privacy-note', s.micPrivacyNote);
@@ -124,12 +102,10 @@ function populateTextNodes(state: AdvisorState): void {
   setText('storage-label', s.storageLabel);
   setText('submit-advice-btn', s.submitAdviceBtn);
   setText('save-default-mandi-btn', s.saveDefaultMandiBtn);
-  setText('footer-note', s.footerNote);
 }
 
 function applyStaticLabels(state: AdvisorState): void {
   const s = getStrings(state.lang);
-  applyLanguage(state.lang);
   populateTextNodes(state);
   const toggleBtn = byId<HTMLButtonElement>('toggle-form-btn');
   toggleBtn.textContent = state.formExpanded ? s.useFormToggleHide : s.useFormToggleShow;
@@ -301,24 +277,12 @@ function appendChoiceButton(container: HTMLElement, label: string, onClick: () =
   container.appendChild(btn);
 }
 
-function renderClarificationChoices(
+function appendClarificationChoicesForField(
+  choices: HTMLElement,
   state: AdvisorState,
   intent: IntentResponse,
   fetchFn: typeof fetch,
 ): void {
-  const s = getStrings(state.lang);
-  const box = byId<HTMLElement>('clarification-box');
-  box.replaceChildren();
-  box.hidden = false;
-  state.pendingIntent = intent;
-
-  const title = document.createElement('p');
-  title.className = 'clarification-question';
-  title.textContent = intent.clarification_question ?? s.clarificationTitle;
-  box.appendChild(title);
-
-  const choices = document.createElement('div');
-  choices.className = 'choice-grid';
   if (!intent.crop && state.meta) {
     for (const crop of state.meta.crops) {
       appendChoiceButton(choices, state.lang === 'hi' ? crop.nameHi : crop.nameEn, () => {
@@ -341,7 +305,26 @@ function renderClarificationChoices(
       });
     }
   }
-  box.appendChild(choices);
+}
+
+function renderClarificationChoices(
+  state: AdvisorState,
+  intent: IntentResponse,
+  fetchFn: typeof fetch,
+): void {
+  const s = getStrings(state.lang);
+  const box = byId<HTMLElement>('clarification-box');
+  box.replaceChildren();
+  box.hidden = false;
+  state.pendingIntent = intent;
+
+  const title = document.createElement('p');
+  title.className = 'clarification-question';
+  title.textContent = intent.clarification_question ?? s.clarificationTitle;
+  const choices = document.createElement('div');
+  choices.className = 'choice-grid';
+  appendClarificationChoicesForField(choices, state, intent, fetchFn);
+  box.append(title, choices);
 }
 
 async function advanceIntentAfterChoice(
@@ -535,8 +518,8 @@ async function loadUserPreferences(state: AdvisorState, fetchFn: typeof fetch): 
       state.lang = profile.language;
       applyStaticLabels(state);
     }
-    const mandiSelect = document.getElementById('mandi-select') as HTMLSelectElement | null;
-    if (mandiSelect && profile.homeMandi && !mandiSelect.value) {
+    const mandiSelect = byId<HTMLSelectElement>('mandi-select');
+    if (profile.homeMandi && !mandiSelect.value) {
       mandiSelect.value = profile.homeMandi;
     }
   } catch {
@@ -549,8 +532,7 @@ async function handleSavePreferences(state: AdvisorState, fetchFn: typeof fetch)
   if (!token) {
     return;
   }
-  const mandiVal = (document.getElementById('mandi-select') as HTMLSelectElement | null)?.value as
-    MandiId | '';
+  const mandiVal = byId<HTMLSelectElement>('mandi-select').value as MandiId | '';
   const statusEl = document.getElementById('profile-save-status');
   try {
     await updateProfile(
@@ -573,70 +555,16 @@ async function handleSavePreferences(state: AdvisorState, fetchFn: typeof fetch)
   }
 }
 
-/**
- * Boots the Advisor page controller on / with optional injected dependencies for tests.
- */
-export async function initAdvisorPage(
-  fetchFn: typeof fetch = fetch,
-  options: { sdkLoader?: () => Promise<FirebaseModularSdk> } = {},
-): Promise<void> {
-  let ready = false;
-  const authController = createFirebaseAuthController({
-    fetchFn,
-    ...(options.sdkLoader ? { sdkLoader: options.sdkLoader } : {}),
-    onAuthChanged: () => {
-      if (!ready) {
-        return;
-      }
-      syncHeaderAuthUi({ controller: authController, strings: getStrings(state.lang) });
-      updateSaveProfileButton(state);
-      void loadUserPreferences(state, fetchFn);
-    },
-    onAuthError: (kind) => {
-      if (!ready) {
-        return;
-      }
-      const s = getStrings(state.lang);
-      const msg =
-        kind === 'not-configured'
-          ? s.authNotConfiguredMsg
-          : kind === 'popup-blocked'
-            ? s.authPopupBlockedMsg
-            : s.authFailedMsg;
-      syncHeaderAuthUi({ controller: authController, strings: s, statusMessage: msg });
-    },
-  });
-
-  const state: AdvisorState = {
-    lang: loadSavedLanguage(),
-    meta: null,
-    micState: 'idle',
-    formExpanded: !isSpeechRecognitionSupported(),
-    lastAdvice: null,
-    pendingIntent: null,
-    recognitionSession: null,
-    authController,
-  };
-  ready = true;
-
-  applyStaticLabels(state);
-  warmupVoices();
+function bindAdvisorEvents(state: AdvisorState, fetchFn: typeof fetch): void {
   bindHeaderAuthControls({
-    controller: authController,
+    controller: state.authController,
     getStringsFn: () => getStrings(state.lang),
   });
-  showFormSection(state, state.formExpanded);
-  if (!isSpeechRecognitionSupported()) {
-    setText('mic-status', getStrings(state.lang).voiceUnsupportedMsg);
-  }
-
   byId<HTMLButtonElement>('lang-toggle').addEventListener('click', () => {
     state.lang = state.lang === 'hi' ? 'en' : 'hi';
     applyStaticLabels(state);
   });
-  byId<HTMLButtonElement>('mic-button').addEventListener('click', () => {
-    toggleMic(state, fetchFn);
-  });
+  byId<HTMLButtonElement>('mic-button').addEventListener('click', () => toggleMic(state, fetchFn));
   byId<HTMLButtonElement>('submit-transcript-btn').addEventListener('click', () => {
     void handleTranscriptSubmit(state, fetchFn);
   });
@@ -653,6 +581,70 @@ export async function initAdvisorPage(
   document.getElementById('save-default-mandi-btn')?.addEventListener('click', () => {
     void handleSavePreferences(state, fetchFn);
   });
+}
+
+function buildAdvisorAuthController(
+  fetchFn: typeof fetch,
+  getState: () => AdvisorState | null,
+  sdkLoader?: () => Promise<FirebaseModularSdk>,
+): FirebaseAuthController {
+  return createFirebaseAuthController({
+    fetchFn,
+    ...(sdkLoader ? { sdkLoader } : {}),
+    onAuthChanged: () => {
+      const state = getState();
+      if (!state) {
+        return;
+      }
+      syncHeaderAuthUi({ controller: state.authController, strings: getStrings(state.lang) });
+      updateSaveProfileButton(state);
+      void loadUserPreferences(state, fetchFn);
+    },
+    onAuthError: (kind) => {
+      const state = getState();
+      if (!state) {
+        return;
+      }
+      const s = getStrings(state.lang);
+      const msg =
+        kind === 'not-configured'
+          ? s.authNotConfiguredMsg
+          : kind === 'popup-blocked'
+            ? s.authPopupBlockedMsg
+            : s.authFailedMsg;
+      syncHeaderAuthUi({ controller: state.authController, strings: s, statusMessage: msg });
+    },
+  });
+}
+
+/**
+ * Boots the Advisor page controller on / with optional injected dependencies for tests.
+ */
+export async function initAdvisorPage(
+  fetchFn: typeof fetch = fetch,
+  options: { sdkLoader?: () => Promise<FirebaseModularSdk> } = {},
+): Promise<void> {
+  let stateRef: AdvisorState | null = null;
+  const authController = buildAdvisorAuthController(fetchFn, () => stateRef, options.sdkLoader);
+  const state: AdvisorState = {
+    lang: loadSavedLanguage(),
+    meta: null,
+    micState: 'idle',
+    formExpanded: !isSpeechRecognitionSupported(),
+    lastAdvice: null,
+    pendingIntent: null,
+    recognitionSession: null,
+    authController,
+  };
+  stateRef = state;
+
+  applyStaticLabels(state);
+  warmupVoices();
+  showFormSection(state, state.formExpanded);
+  if (!isSpeechRecognitionSupported()) {
+    setText('mic-status', getStrings(state.lang).voiceUnsupportedMsg);
+  }
+  bindAdvisorEvents(state, fetchFn);
 
   await Promise.all([loadMetadata(state, fetchFn), authController.init()]);
   syncHeaderAuthUi({ controller: authController, strings: getStrings(state.lang) });

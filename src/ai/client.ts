@@ -189,6 +189,91 @@ function resolveRunner(options: AiClientOptions): GenAiModelRunner | null {
   return sdk ? createSdkRunner(sdk) : null;
 }
 
+async function runAdviceGeneration(params: {
+  runner: GenAiModelRunner | null;
+  model: string;
+  timeoutMs: number;
+  maxRetries: number;
+  signals: AnalyticsSignals;
+  inputs: AdviceRequestInputs;
+  lang: 'hi' | 'en';
+  env: Env;
+  logger?: Logger;
+}): Promise<GeneratedAdvice> {
+  const { runner, signals, inputs, lang, env, logger } = params;
+  if (!runner) {
+    logger?.info('ai_fallback_no_credentials', {
+      operation: 'generateAdvice',
+      provider: env.AI_PROVIDER,
+    });
+    return { ...ruleBasedAdvice(signals, inputs), source: 'rules-fallback' };
+  }
+  const aiResult = await attemptStructuredCall<AdviceOutput>({
+    runner,
+    model: params.model,
+    systemInstruction: ADVICE_SYSTEM_INSTRUCTION,
+    prompt: buildAdvicePrompt(signals, inputs, lang),
+    responseSchema: ADVICE_GEMINI_SCHEMA,
+    timeoutMs: params.timeoutMs,
+    maxRetries: params.maxRetries,
+    operationName: 'generateAdvice',
+    ...(logger ? { logger } : {}),
+    parseAndValidate: (rawText) => {
+      const parsed = JSON.parse(rawText) as unknown;
+      const validated = adviceOutputZodSchema.parse(parsed);
+      const check = sanityCheck(validated, signals, inputs);
+      if (!check.valid) {
+        throw new Error(`Sanity check rejected advice: ${check.reasons.join('; ')}`);
+      }
+      return validated;
+    },
+  });
+  return aiResult
+    ? { ...aiResult, source: 'gemini' }
+    : { ...ruleBasedAdvice(signals, inputs), source: 'rules-fallback' };
+}
+
+async function runIntentExtraction(params: {
+  runner: GenAiModelRunner | null;
+  model: string;
+  timeoutMs: number;
+  maxRetries: number;
+  transcript: string;
+  preferredLanguage?: 'hi' | 'en';
+  env: Env;
+  logger?: Logger;
+}): Promise<ExtractedIntent> {
+  const { runner, transcript, preferredLanguage, env, logger } = params;
+  if (transcript.trim().length === 0) {
+    return buildIntentFallback(transcript, preferredLanguage);
+  }
+  if (!runner) {
+    logger?.info('ai_fallback_no_credentials', {
+      operation: 'extractIntent',
+      provider: env.AI_PROVIDER,
+    });
+    return buildIntentFallback(transcript, preferredLanguage);
+  }
+  const aiResult = await attemptStructuredCall<VoiceIntentOutput>({
+    runner,
+    model: params.model,
+    systemInstruction: INTENT_SYSTEM_INSTRUCTION,
+    prompt: buildIntentPrompt(transcript),
+    responseSchema: INTENT_GEMINI_SCHEMA,
+    timeoutMs: params.timeoutMs,
+    maxRetries: params.maxRetries,
+    operationName: 'extractIntent',
+    ...(logger ? { logger } : {}),
+    parseAndValidate: (rawText) => {
+      const parsed = JSON.parse(rawText) as unknown;
+      return normalizeIntentConsistency(voiceIntentZodSchema.parse(parsed));
+    },
+  });
+  return aiResult
+    ? { ...aiResult, source: 'gemini' }
+    : buildIntentFallback(transcript, preferredLanguage);
+}
+
 /**
  * Creates the AI client supporting Vertex AI, Gemini API, strict schemas, retries, and fallback.
  */
@@ -199,69 +284,28 @@ export function createAiClient(options: AiClientOptions): AiClient {
   const runner = resolveRunner(options);
 
   return {
-    async generateAdvice(signals, inputs, lang): Promise<GeneratedAdvice> {
-      const alignedInputs: AdviceRequestInputs = { ...inputs, language: lang };
-      if (!runner) {
-        options.logger?.info('ai_fallback_no_credentials', {
-          operation: 'generateAdvice',
-          provider: options.env.AI_PROVIDER,
-        });
-        return { ...ruleBasedAdvice(signals, alignedInputs), source: 'rules-fallback' };
-      }
-      const aiResult = await attemptStructuredCall<AdviceOutput>({
+    generateAdvice: (signals, inputs, lang) =>
+      runAdviceGeneration({
         runner,
         model,
-        systemInstruction: ADVICE_SYSTEM_INSTRUCTION,
-        prompt: buildAdvicePrompt(signals, alignedInputs, lang),
-        responseSchema: ADVICE_GEMINI_SCHEMA,
         timeoutMs,
         maxRetries,
-        operationName: 'generateAdvice',
+        signals,
+        inputs: { ...inputs, language: lang },
+        lang,
+        env: options.env,
         ...(options.logger ? { logger: options.logger } : {}),
-        parseAndValidate: (rawText) => {
-          const parsed = JSON.parse(rawText) as unknown;
-          const validated = adviceOutputZodSchema.parse(parsed);
-          const check = sanityCheck(validated, signals, alignedInputs);
-          if (!check.valid) {
-            throw new Error(`Sanity check rejected advice: ${check.reasons.join('; ')}`);
-          }
-          return validated;
-        },
-      });
-      return aiResult
-        ? { ...aiResult, source: 'gemini' }
-        : { ...ruleBasedAdvice(signals, alignedInputs), source: 'rules-fallback' };
-    },
-
-    async extractIntent(transcript, preferredLanguage): Promise<ExtractedIntent> {
-      if (transcript.trim().length === 0) {
-        return buildIntentFallback(transcript, preferredLanguage);
-      }
-      if (!runner) {
-        options.logger?.info('ai_fallback_no_credentials', {
-          operation: 'extractIntent',
-          provider: options.env.AI_PROVIDER,
-        });
-        return buildIntentFallback(transcript, preferredLanguage);
-      }
-      const aiResult = await attemptStructuredCall<VoiceIntentOutput>({
+      }),
+    extractIntent: (transcript, preferredLanguage) =>
+      runIntentExtraction({
         runner,
         model,
-        systemInstruction: INTENT_SYSTEM_INSTRUCTION,
-        prompt: buildIntentPrompt(transcript),
-        responseSchema: INTENT_GEMINI_SCHEMA,
         timeoutMs,
         maxRetries,
-        operationName: 'extractIntent',
+        transcript,
+        env: options.env,
+        ...(preferredLanguage ? { preferredLanguage } : {}),
         ...(options.logger ? { logger: options.logger } : {}),
-        parseAndValidate: (rawText) => {
-          const parsed = JSON.parse(rawText) as unknown;
-          return normalizeIntentConsistency(voiceIntentZodSchema.parse(parsed));
-        },
-      });
-      return aiResult
-        ? { ...aiResult, source: 'gemini' }
-        : buildIntentFallback(transcript, preferredLanguage);
-    },
+      }),
   };
 }

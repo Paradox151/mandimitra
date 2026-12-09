@@ -88,27 +88,11 @@ export function isSpeechRecognitionSupported(): boolean {
   return getSpeechCtor() !== null;
 }
 
-/**
- * Starts browser speech recognition in hi-IN or en-IN and streams transcripts.
- */
-export function startSpeechRecognition(
-  lang: LanguageCode,
+function bindRecognitionHandlers(
+  recognition: BrowserSpeechRecognition,
   callbacks: VoiceRecognitionCallbacks,
-): VoiceRecognitionSession | null {
-  const Ctor = getSpeechCtor();
-  if (!Ctor) {
-    callbacks.onError('unsupported');
-    return null;
-  }
-
-  const recognition = new Ctor();
-  recognition.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  recognition.maxAlternatives = 1;
-
+): void {
   let reportedError = false;
-
   recognition.onresult = (event) => {
     let combined = '';
     let hasFinal = false;
@@ -121,7 +105,6 @@ export function startSpeechRecognition(
     }
     callbacks.onTranscript(combined.trim(), hasFinal);
   };
-
   recognition.onerror = (event) => {
     reportedError = true;
     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
@@ -130,12 +113,31 @@ export function startSpeechRecognition(
     }
     callbacks.onError(event.error === 'no-speech' ? 'no-speech' : 'other');
   };
-
   recognition.onend = () => {
     if (!reportedError) {
       callbacks.onEnd();
     }
   };
+}
+
+/**
+ * Starts browser speech recognition in hi-IN or en-IN and streams transcripts.
+ */
+export function startSpeechRecognition(
+  lang: LanguageCode,
+  callbacks: VoiceRecognitionCallbacks,
+): VoiceRecognitionSession | null {
+  const Ctor = getSpeechCtor();
+  if (!Ctor) {
+    callbacks.onError('unsupported');
+    return null;
+  }
+  const recognition = new Ctor();
+  recognition.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.maxAlternatives = 1;
+  bindRecognitionHandlers(recognition, callbacks);
 
   try {
     recognition.start();
@@ -305,9 +307,7 @@ function attachUtteranceHandlers(params: {
     }
     activeUtterance = null;
     const errorCode =
-      event && typeof event === 'object' && 'error' in event
-        ? String((event as { error: unknown }).error)
-        : 'unknown';
+      event && typeof event === 'object' && 'error' in event ? String(event.error) : 'unknown';
     callbacks?.onStatus?.(mapErrorStatus(errorCode, lang, missingHindiVoice), errorCode);
   };
 }
